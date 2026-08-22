@@ -1,6 +1,6 @@
 #include "Settings.h"
 #include "Config.h"        // DEF_AP_SSID / DEF_AP_PASS
-#include <Arduino.h>       // ESP.getChipId()
+#include <Arduino.h>
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 
@@ -29,7 +29,6 @@ static void load_defaults() {
   // LED/power
   settings.powerMa       = 2500;
   settings.brightness    = 96;
-  settings.litPanelsPerLane = 2;
 
   // Labels
   settings.laneLeftName  = "Left";
@@ -37,9 +36,9 @@ static void load_defaults() {
 
   // Timing / debounce
   settings.maxDogs       = 10;
-  settings.debounceStart = 150;
-  settings.debounceEarly = 150;
-  settings.debounceBtn   = 80;
+  settings.debounceStart = DEF_DEBOUNCE_MS_START;
+  settings.debounceEarly = DEF_DEBOUNCE_MS_EARLY;
+  settings.debounceBtn   = DEF_DEBOUNCE_MS_BTN;
 
   // ===== Wi-Fi list (empty by default) =====
   settings.wifiCount = 0;
@@ -52,15 +51,11 @@ static void load_defaults() {
   settings.apSsid        = DEF_AP_SSID;
   settings.apPass        = DEF_AP_PASS;
 
-  // Webhook
-  settings.webhook.url    = "";
-  settings.webhook.bearer = "";
-
   // Testing
   settings.singleLaneTest = false;
 }
 
-static inline int clampi(int v, int lo, int hi){ if (v<lo) return lo; if (v>hi) return v=hi; return v; }
+static inline int clampi(int v, int lo, int hi){ if (v < lo) return lo; if (v > hi) return hi; return v; }
 
 // ---- JSON helpers ----
 String settings_as_json() {
@@ -71,7 +66,6 @@ String settings_as_json() {
 
   doc["powerMa"]         = settings.powerMa;
   doc["brightness"]      = settings.brightness;
-  doc["litPanelsPerLane"]= settings.litPanelsPerLane;
 
   doc["laneLeftName"]    = settings.laneLeftName;
   doc["laneRightName"]   = settings.laneRightName;
@@ -94,10 +88,6 @@ String settings_as_json() {
   JsonObject U = doc.createNestedObject("uplink");
   U["ssid"] = settings.uplink.ssid;
   U["pass"] = settings.uplink.pass;
-
-  JsonObject WH = doc.createNestedObject("webhook");
-  WH["url"]    = settings.webhook.url;
-  WH["bearer"] = settings.webhook.bearer;
 
   doc["apSsid"] = settings.apSsid;
   doc["apPass"] = settings.apPass;
@@ -136,7 +126,6 @@ bool settings_from_json(const String& s) {
 
   if (doc.containsKey("powerMa"))           settings.powerMa       = clampi(doc["powerMa"].as<int>(), 500, 3000);
   if (doc.containsKey("brightness"))        settings.brightness    = clampi(doc["brightness"].as<int>(), 1, 255);
-  if (doc.containsKey("litPanelsPerLane"))  settings.litPanelsPerLane = clampi(doc["litPanelsPerLane"].as<int>(), 1, 4);
 
   if (doc.containsKey("laneLeftName"))      settings.laneLeftName  = (const char*)doc["laneLeftName"];
   if (doc.containsKey("laneRightName"))     settings.laneRightName = (const char*)doc["laneRightName"];
@@ -167,12 +156,6 @@ bool settings_from_json(const String& s) {
     if (settings.uplink.ssid.length()) {
       wifi_list_add(settings.uplink.ssid, settings.uplink.pass);
     }
-  }
-
-  if (doc.containsKey("webhook")) {
-    JsonObject W = doc["webhook"].as<JsonObject>();
-    if (W.containsKey("url"))    settings.webhook.url    = (const char*)W["url"];
-    if (W.containsKey("bearer")) settings.webhook.bearer = (const char*)W["bearer"];
   }
 
   if (doc.containsKey("apSsid")) settings.apSsid = (const char*)doc["apSsid"];
@@ -247,7 +230,6 @@ void settings_begin() {
 
   settings.powerMa         = clampi(settings.powerMa, 500, 3000);
   settings.brightness      = clampi(settings.brightness, 1, 255);
-  settings.litPanelsPerLane= clampi(settings.litPanelsPerLane, 1, 4);
   settings.maxDogs         = clampi(settings.maxDogs, 1, DEF_MAX_DOGS);
 
   // Safety: bound wifiCount
