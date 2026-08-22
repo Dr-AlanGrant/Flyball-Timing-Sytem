@@ -12,17 +12,16 @@
       const r = await fetch("/v1/debug/pins", { cache: "no-cache" });
       if (!r.ok) return;
       const j = await r.json();
+
+      // Raw pins are owned by this polling module. Race/state fields are
+      // rendered by app.js from the live feed so the two scripts do not fight
+      // over the same DOM elements and create visible flashing.
       setText("#dbgLs", j.Ls);
       setText("#dbgLr", j.Lr);
       setText("#dbgRs", j.Rs);
       setText("#dbgRr", j.Rr);
       setText("#dbgBtnS", j.BtnS);
       setText("#dbgBtnR", j.BtnR);
-      setText("#dbgStateVal", j.state);
-      setText("#dbgLnext", j.Lnext);
-      setText("#dbgRnext", j.Rnext);
-      setText("#dbgLfin", j.Lfin);
-      setText("#dbgRfin", j.Rfin);
     } catch (_) {}
   }
 
