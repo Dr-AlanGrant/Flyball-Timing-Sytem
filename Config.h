@@ -64,9 +64,9 @@
 
 // ===== Behavior Defaults =====
 #define DEF_MAX_DOGS            10
-#define DEF_DEBOUNCE_MS_START   100
-#define DEF_DEBOUNCE_MS_EARLY   100
-#define DEF_DEBOUNCE_MS_BTN     300
+#define DEF_DEBOUNCE_MS_START   150
+#define DEF_DEBOUNCE_MS_EARLY   150
+#define DEF_DEBOUNCE_MS_BTN     80
 
 // Tree timings (ms after sequence start)
 #define DEF_LIGHT_BLUE_MS       1000
