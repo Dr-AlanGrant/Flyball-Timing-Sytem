@@ -19,7 +19,6 @@ struct Settings {
   // Power / LEDs
   int    powerMa;
   int    brightness;
-  int    litPanelsPerLane;
 
   // Labels
   String laneLeftName;
@@ -44,12 +43,6 @@ struct Settings {
   // AP config
   String apSsid;
   String apPass;
-
-  // Webhook
-  struct {
-    String url;
-    String bearer;
-  } webhook;
 
   // Testing flags
   bool singleLaneTest = false;
