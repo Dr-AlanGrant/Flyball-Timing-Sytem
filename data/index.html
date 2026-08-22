@@ -209,6 +209,33 @@
           </div>
         </fieldset>
 
+        <fieldset>
+          <legend>Updates</legend>
+          <div class="status">
+            <div class="pill"><span>Current firmware:</span> <span id="updateVersion">—</span></div>
+          </div>
+
+          <h4>Firmware</h4>
+          <label>Firmware .bin
+            <input id="firmwareFile" type="file" accept=".bin,application/octet-stream"/>
+          </label>
+          <div class="controls">
+            <button id="btnFirmwareUpload" type="button" class="btn btn--green">Upload Firmware</button>
+          </div>
+
+          <h4>Web UI files</h4>
+          <label>Updated UI file(s)
+            <input id="uiFiles" type="file" multiple accept=".html,.js,.css,.ico,text/html,text/css,application/javascript"/>
+          </label>
+          <div class="controls">
+            <button id="btnUiUpload" type="button" class="btn">Upload UI Files</button>
+          </div>
+
+          <progress id="updateProgress" max="100" value="0" hidden style="width:100%;"></progress>
+          <div id="updateStatus" class="muted" style="margin-top:8px;"></div>
+          <small class="muted">Updates are accepted only while the timer is IDLE. UI-file updates preserve saved Wi-Fi, dogs and lineups.</small>
+        </fieldset>
+
         <div class="controls">
           <button id="btnSettingsSave" type="submit" class="btn btn--xl btn--green">Save</button>
         </div>
@@ -247,9 +274,32 @@
       </div>
 
       <div class="lane">
+        <h2>System Resources</h2>
+        <table class="times">
+          <tbody>
+            <tr><th>Chip</th><td id="sysChip">—</td></tr>
+            <tr><th>CPU cores</th><td id="sysCores">—</td></tr>
+            <tr><th>CPU clock</th><td id="sysCpuMHz">—</td></tr>
+            <tr><th>Timing task core</th><td id="sysTimingCore">—</td></tr>
+            <tr><th>Web/OTA task core</th><td id="sysWebCore">—</td></tr>
+            <tr><th>Timing task load</th><td id="sysTimingLoad">—</td></tr>
+            <tr><th>Web task load</th><td id="sysWebLoad">—</td></tr>
+            <tr><th>Free heap</th><td id="sysFreeHeap">—</td></tr>
+            <tr><th>Lowest free heap</th><td id="sysMinHeap">—</td></tr>
+            <tr><th>Timing stack remaining</th><td id="sysTimingStack">—</td></tr>
+            <tr><th>Web stack remaining</th><td id="sysWebStack">—</td></tr>
+            <tr><th>Uptime</th><td id="sysUptime">—</td></tr>
+          </tbody>
+        </table>
+        <small class="muted">Task load measures our timing and web loops, not every ESP32 background task. It is intentionally lightweight.</small>
+      </div>
+
+      <div class="lane">
         <h2>Quick Links (v1)</h2>
         <div class="links">
           <a class="btn btn--ghost" href="/v1/data" target="_blank">/v1/data</a>
+          <a class="btn btn--ghost" href="/v1/system" target="_blank">/v1/system</a>
+          <a class="btn btn--ghost" href="/v1/debug/pins" target="_blank">/v1/debug/pins</a>
           <a class="btn btn--ghost" href="/v1/races?limit=10" target="_blank">/v1/races?limit=10</a>
           <a class="btn btn--ghost" href="/v1/races?index=0" target="_blank">/v1/races?index=0</a>
           <a class="btn btn--ghost" href="/v1/wifi" target="_blank">/v1/wifi</a>
@@ -264,5 +314,7 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/app.js"></script>
   <script src="/settings.js"></script>
+  <script src="/debug.js"></script>
+  <script src="/update.js"></script>
 </body>
 </html>
