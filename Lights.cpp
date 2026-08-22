@@ -7,7 +7,6 @@
 
 // === NEW: FreeRTOS sync/queue for cross-core safety ===
 #include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
 #include <freertos/queue.h>
 
 CRGB leds[NUM_LEDS];
@@ -15,15 +14,6 @@ LightsRuntime lights;
 
 static constexpr unsigned long PRESTART_PAUSE_MS = 1000; // 1s all-off before tree
 
-// ---------- Mutex for FastLED.show() ----------
-static SemaphoreHandle_t gLedMutex = nullptr;
-static inline void safeFastLEDShow() {
-  if (!gLedMutex) { FastLED.show(); return; }
-  if (xSemaphoreTake(gLedMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
-    FastLED.show();
-    xSemaphoreGive(gLedMutex);
-  }
-}
 
 // ---------- Command queue so only Core 1 draws ----------
 enum class LightsCmd : uint8_t {
@@ -171,7 +161,7 @@ static void do_show_idle() {
     if (now < lights.faultUntil[lane]) fillFaultIndicator(lane, COL_RED);
   }
   // NOTE: No winner overlay in IDLE; winner shows only in ENDED.
-  safeFastLEDShow();
+  FastLED.show();
 }
 
 static void do_show_ended() {
@@ -184,7 +174,7 @@ static void do_show_ended() {
       fillFaultIndicator(lane, COL_RED);        // transient fault flash
     }
   }
-  safeFastLEDShow();
+  FastLED.show();
 }
 
 static void do_stop() {
@@ -218,7 +208,7 @@ static void do_start_sequence() {
   for (uint8_t lane=0; lane<2; ++lane) {
     if (now < lights.faultUntil[lane]) fillFaultIndicator(lane, COL_RED);
   }
-  safeFastLEDShow();
+  FastLED.show();
 }
 
 static void do_fault_flash(uint8_t lane) {
@@ -226,7 +216,7 @@ static void do_fault_flash(uint8_t lane) {
   lights.faultUntil[lane] = now + 2000; // 2s flash
   lights.faultShown[lane] = true;
   fillFaultIndicator(lane, COL_RED);
-  safeFastLEDShow();
+  FastLED.show();
 }
 
 // ===== PUBLIC API (now just enqueue commands) =====
@@ -250,7 +240,6 @@ void lights_begin() {
   pinMode(EARLY_RIGHT_PIN, INPUT);
 #endif
 
-  if (!gLedMutex) gLedMutex = xSemaphoreCreateMutex();
   if (!gLightsQ)  gLightsQ  = xQueueCreate(12, sizeof(LightsMsg));
 
   FastLED.addLeds<NEOPIXEL, LED_PIN>(leds, NUM_LEDS);
@@ -335,7 +324,6 @@ void lights_tick() {
   const unsigned long GREEN_AT   = PRESTART_PAUSE_MS + (unsigned long)DEF_LIGHT_GREEN_AT;
   const unsigned long GREEN_END  = GREEN_AT + (unsigned long)DEF_LIGHT_BLUE_MS;
 
-  const uint8_t prevPhase = lights.phase;
   uint8_t desiredPhase;
   if (now - lights.seqStart < PRESTART_PAUSE_MS)      desiredPhase = 0;
   else if (now - lights.seqStart < BLUE_END)          desiredPhase = 1;
@@ -392,5 +380,5 @@ void lights_tick() {
     }
   }
 
-  if (needShow) safeFastLEDShow();
+  if (needShow) FastLED.show();
 }
