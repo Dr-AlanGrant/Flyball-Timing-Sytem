@@ -1,78 +1,47 @@
-#ifndef LIGHTS_H
-#define LIGHTS_H
-
+#pragma once
 #include <FastLED.h>
+#include "Config.h"
+#include "Settings.h"
 
-// Define the pin number for the NeoPixel strip and the number of LEDs
-const int NEOPIXEL_PIN = D0; // Replace D0 with the actual pin number used for your NeoPixel strip
-const int NUM_LEDS = 82; //
-enum LightSequenceStage { BLUE, FIRST_YELLOW, SECOND_YELLOW, GREEN, DONE };
-LightSequenceStage lightSequenceStage = DONE;
-unsigned long lightSequenceStartMillis = 0;
+// ===== Colors =====
+static const CRGB COL_OFF   = CRGB(0,0,0);
+static const CRGB COL_BLUE  = CRGB(0,0,255);
+static const CRGB COL_YELL  = CRGB(255,180,0);
+static const CRGB COL_GREEN = CRGB(0,255,0);
+static const CRGB COL_RED   = CRGB(255,0,0);
 
-extern CRGB leds[]; // Reference to the LED array defined in your main file
-extern bool raceActive; // Declare raceActive as an external variable
-extern bool initialDelayStarted;
-extern unsigned long raceStartTime;
+// ===== LED buffer & runtime =====
+extern CRGB leds[NUM_LEDS];
 
-// Function declarations
-void setupLights(CRGB *leds);
-void handleLights(CRGB *leds);
-void startLightSequence(CRGB *leds);
-void indicateFault(CRGB *leds, int lane);
-void indicateReady(CRGB *leds);
+struct LightsRuntime {
+  bool          running        = false;
+  bool          greenStamped   = false;
+  unsigned long greenAt        = 0;
+  unsigned long seqStart       = 0;
+  uint8_t       phase          = 0;
 
-// Function implementations
-void setupLights(CRGB *leds) {
-    FastLED.clear();
-    FastLED.addLeds<NEOPIXEL, NEOPIXEL_PIN>(leds, 0, NUM_LEDS); // Use all LEDs for normal mode
-    FastLED.show();
-}
+  // 1-second lane fault flash windows
+  unsigned long faultUntil[2]  = {0,0};
+  bool          faultShown[2]  = {false,false};
 
-void handleLights(CRGB *leds) {
-    if (raceActive) {
-        startLightSequence(leds); // Add this line
-    }
-}
+  int8_t        winner         = -1; // -1 none, 0 left, 1 right
+};
 
-void startLightSequence(CRGB *leds) {
-    if (!raceActive) return;  // Only proceed if the race is active
+extern LightsRuntime lights;
 
-    unsigned long currentTime = millis();
-    unsigned long timeElapsed = currentTime - raceStartTime; // Use raceStartTime for timing
+// ===== API =====
+void lights_begin();
+void lights_stop();
+void lights_start_sequence();
+void lights_tick();
+void lights_show_idle();
+void lights_show_ended();
 
-    // Turn off all LEDs initially
-    FastLED.clear();
+bool lights_is_lane_aligned_left();
+bool lights_is_lane_aligned_right();
+bool lights_is_fully_aligned();
 
-    // Sequence logic
-    if (timeElapsed < 2000) {
-        // Keep the ready state (LEDs 17-22 green) for 2 seconds
-        indicateReady(leds);
-    } else if (timeElapsed >= 2000 && timeElapsed < 3000) {
-        // No action, ready state turns off
-    } else if (timeElapsed >= 3000 && timeElapsed < 4000) {
-        fill_solid(leds + 64, 18, CRGB::Blue); // LEDs 64-81 blue
-    } else if (timeElapsed >= 4000 && timeElapsed < 5000) {
-        fill_solid(leds + 46, 18, CRGB(255, 165, 0)); // LEDs 46-63 yellow
-    } else if (timeElapsed >= 5000 && timeElapsed < 6000) {
-        fill_solid(leds + 28, 18, CRGB(255, 165, 0)); // LEDs 28-45 yellow
-    } else if (timeElapsed >= 6000 && timeElapsed < 7000) {
-        fill_solid(leds + 11, 19, CRGB::Green); // LEDs 11-29 green
-    } else if (timeElapsed >= 7000) {
-        // All lights off after sequence completes
-        FastLED.clear();
-        raceActive = false; // End the race
-    }
-
-    FastLED.show();
-}
-
-void indicateReady(CRGB *leds) {
-  // Keep the green LEDs (leds 18-23) lit
-  for (int i = 17; i <= 22; i++) {
-    leds[i] = CRGB::Green;
-  }
-  FastLED.show();
-}
-
-#endif // LIGHTS_H
+// Trigger a 1-second red flash for a lane.
+// lane: 0 = left, 1 = right
+void lights_fault_flash(uint8_t lane);
+void lights_set_winner(int8_t lane);  // NEW (-1 to clear)

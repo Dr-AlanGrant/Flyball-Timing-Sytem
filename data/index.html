@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Flyball Timer</title>
+  <link rel="stylesheet" href="/app.css"/>
+</head>
+<body>
+  <header class="app-header">
+    <h1>Flyball Timer</h1>
+    <div class="header-actions">
+      <nav class="tabs">
+        <button class="tab-btn" data-tab="live">Live</button>
+        <button class="tab-btn" data-tab="previous">Previous Races</button>
+        <button class="tab-btn" data-tab="settings">Settings</button>
+        <button class="tab-btn" data-tab="debug">Debug</button>
+      </nav>
+      <button id="btnTheme" class="theme-toggle" type="button" aria-label="Switch color theme">Light Mode</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- LIVE -->
+    <section id="tab-live" class="tab active">
+      <div class="controls">
+        <button id="btnStart" class="btn btn--xl btn--green">Start</button>
+        <button id="btnEnd"   class="btn btn--xl btn--red">End</button>
+        <button id="btnReset" class="btn btn--xl">Reset</button>
+        <button class="btn btn--xl btn--ghost" data-tabgo="previous">Previous Races</button>
+      </div>
+
+      <div class="status">
+        <div class="pill"><span>State:</span> <span id="stateVal">—</span></div>
+        <div class="pill"><span>Left aligned:</span> <span id="leftAligned">—</span></div>
+        <div class="pill"><span>Right aligned:</span> <span id="rightAligned">—</span></div>
+        <div class="pill"><span>Hint:</span> <span>open <code>flyball.local</code></span></div>
+        <div class="pill"><span>Winner:</span> <span id="winnerVal">—</span></div>
+      </div>
+
+      <!-- Team pickers (uses names from Settings → Dogs & Teams) -->
+      <div class="lanes lanes--teams">
+        <div class="lane" id="leftLane" data-lane="left">
+          <h2 id="leftName">Left</h2>
+          <div class="live-fault hidden pill" style="margin-top:6px;">Live Fault</div>
+
+          <div class="team-picker">
+            <div class="picker-row">
+              <label>Team:</label>
+              <input id="leftTeamName" type="text" placeholder="e.g., Pero Loco A"/>
+            </div>
+            <div class="picker-grid">
+              <label>D1<select class="dog-select" id="Ldog1"></select></label>
+              <label>D2<select class="dog-select" id="Ldog2"></select></label>
+              <label>D3<select class="dog-select" id="Ldog3"></select></label>
+              <label>D4<select class="dog-select" id="Ldog4"></select></label>
+            </div>
+          </div>
+
+          <div class="start">Start: <span id="leftStart">—</span></div>
+          <div class="total">Total: <span id="leftTotal">—</span></div>
+          <table class="times">
+            <thead><tr><th>#</th><th>Time</th><th>Fault</th></tr></thead>
+            <tbody id="leftTimes"></tbody>
+          </table>
+
+          <div class="winner-crown" aria-hidden="true"></div>
+        </div>
+
+        <div class="lane" id="rightLane" data-lane="right">
+          <h2 id="rightName">Right</h2>
+          <div class="live-fault hidden pill" style="margin-top:6px;">Live Fault</div>
+
+          <div class="team-picker">
+            <div class="picker-row">
+              <label>Team:</label>
+              <input id="rightTeamName" type="text" placeholder="e.g., Pero Loco B"/>
+            </div>
+            <div class="picker-grid">
+              <label>D1<select class="dog-select" id="Rdog1"></select></label>
+              <label>D2<select class="dog-select" id="Rdog2"></select></label>
+              <label>D3<select class="dog-select" id="Rdog3"></select></label>
+              <label>D4<select class="dog-select" id="Rdog4"></select></label>
+            </div>
+          </div>
+
+          <div class="start">Start: <span id="rightStart">—</span></div>
+          <div class="total">Total: <span id="rightTotal">—</span></div>
+          <table class="times">
+            <thead><tr><th>#</th><th>Time</th><th>Fault</th></tr></thead>
+            <tbody id="rightTimes"></tbody>
+          </table>
+
+          <div class="winner-crown" aria-hidden="true"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PREVIOUS RACES -->
+    <section id="tab-previous" class="tab">
+      <div class="controls">
+        <button id="btnRefreshPrev" class="btn btn--xl">Refresh</button>
+        <label class="inline">Show last
+          <input id="prevLimit" type="number" min="1" max="40" value="10"/>
+          races
+        </label>
+        <button id="btnDownloadCsv" class="btn btn--xl btn--ghost">Download CSV</button>
+      </div>
+
+      <div id="prevList"></div>
+
+      <div id="prevDetails" class="race-details hidden">
+        <h2>Race Details</h2>
+        <div class="grid2">
+          <div>
+            <h3>Left Lane</h3>
+            <div>Start: <span id="pdLeftStart">—</span></div>
+            <table class="times">
+              <thead><tr><th>#</th><th>Time</th><th>Fault</th></tr></thead>
+              <tbody id="pdLeftTimes"></tbody>
+            </table>
+          </div>
+          <div>
+            <h3>Right Lane</h3>
+            <div>Start: <span id="pdRightStart">—</span></div>
+            <table class="times">
+              <thead><tr><th>#</th><th>Time</th><th>Fault</th></tr></thead>
+              <tbody id="pdRightTimes"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="tab-settings" class="tab">
+      <form id="formSettings" class="form">
+        <fieldset>
+          <legend>LEDs / Power</legend>
+          <label>Power (mA)
+            <input id="powerMa" type="number" min="500" max="3000"/>
+          </label>
+          <label>Brightness
+            <input id="brightness" type="number" min="1" max="255"/>
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Debounce</legend>
+          <label>S debounce (ms)
+            <input id="debounceStart" type="number" min="0" max="2000"/>
+          </label>
+          <label>P debounce (ms)
+            <input id="debounceEarly" type="number" min="0" max="2000"/>
+          </label>
+          <label>Button debounce (ms)
+            <input id="debounceBtn" type="number" min="0" max="2000"/>
+          </label>
+          <label class="inline">
+            <input id="singleLaneTest" type="checkbox"/> Single-lane test (Left only)
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Wi-Fi</legend>
+
+          <div class="wifi-status">
+            <div class="pill"><span>AP SSID:</span> <span id="sApSsid">—</span></div>
+            <div class="pill"><span>AP IP:</span> <span id="sApIp">192.168.4.1</span></div>
+            <div class="pill"><span>STA SSID:</span> <span id="sStaSsid">—</span></div>
+            <div class="pill"><span>STA IP:</span> <span id="sStaIp">—</span></div>
+            <div class="pill"><span>RSSI:</span> <span id="sRssi">—</span></div>
+          </div>
+
+          <div class="controls">
+            <button id="btnScan" type="button" class="btn">Scan networks</button>
+            <small class="muted">Tap a network below to add it to your saved list.</small>
+          </div>
+          <div id="scanResults" class="scan-results"></div>
+
+          <h4>Saved networks</h4>
+          <div id="wifiList"></div>
+          <div class="controls">
+            <button id="btnAddWifi" type="button" class="btn">Add Wi-Fi</button>
+            <small class="muted">Device also answers at <code>flyball.local</code> on most phones/laptops.</small>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Dogs & Teams (local)</legend>
+          <div class="dogs-editor">
+            <div class="controls">
+              <input id="newDogName" type="text" placeholder="Add dog name…"/>
+              <button id="btnAddDog" type="button" class="btn">Add</button>
+              <button id="btnClearDogs" type="button" class="btn btn--ghost">Clear all</button>
+            </div>
+            <div id="dogList" class="chips"></div>
+          </div>
+
+          <div class="controls">
+            <label>Winner UI:
+              <select id="winnerStyle">
+                <option value="backwash">Back-wash</option>
+                <option value="crown">Top crown</option>
+                <option value="both">Both</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="controls">
+          <button id="btnSave" type="submit" class="btn btn--xl btn--green">Save</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- DEBUG -->
+    <section id="tab-debug" class="tab">
+      <div class="lanes">
+        <div class="lane">
+          <h2>Signals / State</h2>
+          <table class="times">
+            <tbody id="dbgState">
+              <tr><th>Race state</th><td id="dbgStateVal">—</td></tr>
+              <tr><th>Left next idx</th><td id="dbgLnext">—</td></tr>
+              <tr><th>Right next idx</th><td id="dbgRnext">—</td></tr>
+              <tr><th>Left finished</th><td id="dbgLfin">—</td></tr>
+              <tr><th>Right finished</th><td id="dbgRfin">—</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="lane">
+          <h2>Beam / Buttons (raw)</h2>
+          <table class="times">
+            <tbody id="dbgPins">
+              <tr><th>Left S</th><td id="dbgLs">—</td></tr>
+              <tr><th>Left P</th><td id="dbgLr">—</td></tr>
+              <tr><th>Right S</th><td id="dbgRs">—</td></tr>
+              <tr><th>Right P</th><td id="dbgRr">—</td></tr>
+              <tr><th>Start btn</th><td id="dbgBtnS">—</td></tr>
+              <tr><th>Reset btn</th><td id="dbgBtnR">—</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="lane">
+        <h2>Quick Links (v1)</h2>
+        <div class="links">
+          <a class="btn btn--ghost" href="/v1/data" target="_blank">/v1/data</a>
+          <a class="btn btn--ghost" href="/v1/races?limit=10" target="_blank">/v1/races?limit=10</a>
+          <a class="btn btn--ghost" href="/v1/races?index=0" target="_blank">/v1/races?index=0</a>
+          <a class="btn btn--ghost" href="/v1/wifi" target="_blank">/v1/wifi</a>
+          <a class="btn btn--ghost" href="/v1/wifi/scan" target="_blank">/v1/wifi/scan</a>
+          <a class="btn btn--ghost" href="/" target="_blank">/ (static)</a>
+        </div>
+        <small class="muted">Tip: open links in new tabs to keep the UI live.</small>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
