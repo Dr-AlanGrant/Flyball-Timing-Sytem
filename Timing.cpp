@@ -299,9 +299,18 @@ void timing_end() {
 static void process_lane_inputs(LaneId lane, int sLevel, int pLevel, unsigned long now) {
   LaneRuntime& R = laneRt(lane);
 
+  // The 3-second blind window must be a TRUE blind window. Raw beam activity
+  // during it is intentionally discarded and must not start a debounce timer
+  // that could suppress the first legitimate edge after the window expires.
+  if (now < R.blockBothUntil) {
+    R.prevS = sLevel;
+    R.prevP = pLevel;
+    return;
+  }
+
   // These values are user-configurable from Settings. A value of 0 disables
-  // debounce. They only suppress repeated edges on the SAME beam; the 3-second
-  // race lockout remains the authoritative exchange filter.
+  // debounce. They only suppress repeated edges on the SAME beam after the
+  // 3-second race lockout has expired.
   const uint16_t dbS = settings.debounceStart;
   const uint16_t dbP = settings.debounceEarly;
 
