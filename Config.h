@@ -32,6 +32,9 @@
 #define FAULT_INDICATOR_MODE 1
 #endif
 
+// Compatibility flag used by Lights.cpp.
+#define USE_FAULT_STRIPS (FAULT_INDICATOR_MODE == 0)
+
 // If you later add the strips, set MODE=0 and size them here:
 #ifndef FAULT_LEDS_PER_SIDE
 #define FAULT_LEDS_PER_SIDE 7
