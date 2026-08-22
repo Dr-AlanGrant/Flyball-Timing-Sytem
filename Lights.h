@@ -20,7 +20,7 @@ struct LightsRuntime {
   unsigned long seqStart       = 0;
   uint8_t       phase          = 0;
 
-  // 1-second lane fault flash windows
+  // 2-second lane fault flash windows
   unsigned long faultUntil[2]  = {0,0};
   bool          faultShown[2]  = {false,false};
 
@@ -41,7 +41,7 @@ bool lights_is_lane_aligned_left();
 bool lights_is_lane_aligned_right();
 bool lights_is_fully_aligned();
 
-// Trigger a 1-second red flash for a lane.
+// Trigger a 2-second red flash for a lane.
 // lane: 0 = left, 1 = right
 void lights_fault_flash(uint8_t lane);
-void lights_set_winner(int8_t lane);  // NEW (-1 to clear)
+void lights_set_winner(int8_t lane);  // -1 to clear
