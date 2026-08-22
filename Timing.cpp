@@ -27,13 +27,6 @@
   #define DBG(...)
 #endif
 
-static const uint16_t DEBOUNCE_S_MS       = 8;
-static const uint16_t DEBOUNCE_P_MS       = 8;
-static const uint16_t MIN_S2S_MS          = 120;
-
-// We let the 3s full lockout enforce minimum finish spacing.
-static const uint16_t MIN_COURSE_MS       = 0;
-
 // 3-second "no sensors at all" after every accepted S
 static const uint16_t BLOCK_BOTH_MS       = 3000;
 
@@ -66,9 +59,6 @@ struct LaneRuntime {
   // S/P lockout (both sensors blocked until this time)
   unsigned long blockBothUntil = 0;
 
-  // for MIN_S2S
-  unsigned long lastAcceptedS  = 0;
-
   // simple order-only pass flag: set by P after block, cleared by next S
   bool sawPsinceBlock = false;
 };
@@ -77,29 +67,19 @@ static LaneRuntime LRT[2];
 static inline LaneRuntime& laneRt(LaneId lane) { return LRT[(int)lane]; }
 
 // Helpers
-static void lane_clear(LaneData& L) { memset(&L, 0, sizeof(L)); }
-static int  open_dog(const LaneData& L) {
-  for (int i = 0; i < DEF_MAX_DOGS; i++) if (L.started[i] && !L.finished[i]) return i;
-  return -1;
+static int current_open_dog(const LaneData& L) {
+  // Accepted S events are strictly sequential. If more dogs have been
+  // started than finished, finishedCount is the currently open dog index.
+  return (L.finishedCount < L.nextDogToStart) ? (int)L.finishedCount : -1;
 }
 static void rt_clear_lane(LaneRuntime& R) {
   R.prevS = R.prevP = -1;
   R.dS = R.dP = 0;
   R.blockBothUntil = 0;
-  R.lastAcceptedS  = 0;
   R.sawPsinceBlock = false;
 }
 
 // ======= Winner helpers =======
-static bool lane_has_any_fault(LaneId lane) {
-  const LaneData& L = race.lanes[lane];
-  const uint8_t n = L.finishedCount;
-  for (uint8_t i = 0; i < n; ++i) {
-    if (L.dogFaults[i]) return true;
-  }
-  return false;
-}
-
 static float lane_total_time_if_valid(LaneId lane) {
   const float t = get_total_time(lane);
   const uint8_t n = race.lanes[lane].finishedCount;
@@ -155,27 +135,14 @@ static bool accept_start(LaneId lane, int idx, unsigned long tS) {
   LaneData& L = race.lanes[lane];
   LaneRuntime& R = laneRt(lane);
 
-  // full 3s block after prior S
-  if (tS < R.blockBothUntil) {
-    DBG("[lane %d] S blocked (until %lu), ignored @%lu\n", lane, R.blockBothUntil, tS);
-    return false;
-  }
-
   if (idx >= (int)settings.maxDogs) {
     DBG("[lane %d] IGN start idx=%d >= maxDogs=%u\n", lane, idx+1, settings.maxDogs);
     return false;
   }
-  if ((long)tS < (long)R.lastAcceptedS + (long)MIN_S2S_MS) {
-    DBG("[lane %d] IGN start (min S2S) idx=%d dt=%ld\n", lane, idx+1, (long)tS - (long)R.lastAcceptedS);
-    return false;
-  }
 
   L.startMs[idx] = tS;
-  L.started[idx] = true;
   L.nextDogToStart = idx + 1;
-  if (idx > 0) L.s2sMs[idx] = (unsigned long)((long)tS - (long)L.startMs[idx - 1]);
 
-  R.lastAcceptedS  = tS;
   R.blockBothUntil = tS + BLOCK_BOTH_MS;
   R.sawPsinceBlock = false;    // new cycle begins; look for P before next S
 
@@ -189,7 +156,6 @@ static bool accept_start(LaneId lane, int idx, unsigned long tS) {
 
     if (delta < 0) {
       L.dogFaults[0] = true;
-      L.provisionalFault[0] = true;
       lights_fault_flash((uint8_t)lane);
       ws_broadcast_live();
       DBG("[lane %d] FALSE START d1 @%lu vs greenRef=%lu (%.3fs early)\n",
@@ -211,14 +177,6 @@ static bool accept_start(LaneId lane, int idx, unsigned long tS) {
 static void accept_finish(LaneId lane, int idx, unsigned long tS) {
   LaneData& L = race.lanes[lane];
 
-  if (MIN_COURSE_MS > 0 && L.startMs[idx] &&
-      (long)tS < (long)L.startMs[idx] + (long)MIN_COURSE_MS) {
-    DBG("[lane %d] IGN finish too fast idx=%d dt=%ld\n", lane, idx+1, (long)tS - (long)L.startMs[idx]);
-    return;
-  }
-
-  L.returnMs[idx] = tS;
-  L.finished[idx] = true;
   L.finishedCount = max(L.finishedCount, (uint8_t)(idx + 1));
   L.dogTimes[idx] = (float)((long)tS - (long)L.startMs[idx]) / 1000.0f;
 
@@ -237,7 +195,7 @@ static void handle_S_edge(LaneId lane, unsigned long tS) {
   }
 
   // Finish current dog (if any)
-  int cur = open_dog(L);
+  int cur = current_open_dog(L);
   if (cur >= 0) accept_finish(lane, cur, tS);
 
   // Decide early/clean for the dog we're about to start
@@ -255,7 +213,6 @@ static void handle_S_edge(LaneId lane, unsigned long tS) {
   if (early) {
     LaneData& L2 = race.lanes[lane];
     L2.dogFaults[n] = true;
-    L2.provisionalFault[n] = true;
     lights_fault_flash((uint8_t)lane);
     ws_broadcast_live();
     DBG("[lane %d] EARLY PASS on d%d (SP)\n", lane, n+1);
@@ -299,8 +256,6 @@ void timing_reset_current() {
   race = Race{};
   race.state = RS_IDLE;
   race.winner = -1;          // clear winner
-  lane_clear(race.lanes[LEFT_LANE]);
-  lane_clear(race.lanes[RIGHT_LANE]);
 
   for (int i = 0; i < 2; ++i) {
     rt_clear_lane(LRT[i]);
@@ -341,10 +296,38 @@ void timing_end() {
   DBG("[end] ENDED winner=%d\n", (int)race.winner);
 }
 
+static void process_lane_inputs(LaneId lane, int sLevel, int pLevel, unsigned long now) {
+  LaneRuntime& R = laneRt(lane);
+
+  // These values are user-configurable from Settings. A value of 0 disables
+  // debounce. They only suppress repeated edges on the SAME beam; the 3-second
+  // race lockout remains the authoritative exchange filter.
+  const uint16_t dbS = settings.debounceStart;
+  const uint16_t dbP = settings.debounceEarly;
+
+  const bool sEdge = rising_to_active(R.prevS, sLevel) && (now - R.dS >= dbS);
+  const bool pEdge = rising_to_active(R.prevP, pLevel) && (now - R.dP >= dbP);
+
+  // P always goes first when both appear in the same scheduler tick. That
+  // biases an extremely tight PS exchange toward clean instead of a false SP.
+  if (pEdge) {
+    R.dP = now;
+    handle_P_edge(lane, now);
+  }
+  if (sEdge) {
+    R.dS = now;
+    handle_S_edge(lane, now);
+  }
+
+  R.prevS = sLevel;
+  R.prevP = pLevel;
+}
+
 void timing_tick_inputs() {
   if (race.state == RS_IDLE || race.state == RS_ENDED) return;
 
-  // Stamp GREEN -> precise dog1 early/late in UI if needed later
+  // Lights.cpp stamps GREEN precisely. This fallback keeps state coherent if
+  // greenAt is stamped between timing ticks.
   if (race.state == RS_COUNTDOWN && race.greenAt > 0) {
     race.state = RS_GREEN;
     ws_broadcast_live();
@@ -353,45 +336,16 @@ void timing_tick_inputs() {
 
   const unsigned long now = millis();
 
-  // Read sensors
-  int ls = digitalRead(START_LEFT_PIN);
-  int lp = digitalRead(EARLY_LEFT_PIN);
-  int rs = digitalRead(START_RIGHT_PIN);
-  int rp = digitalRead(EARLY_RIGHT_PIN);
+  process_lane_inputs(LEFT_LANE,
+                      digitalRead(START_LEFT_PIN),
+                      digitalRead(EARLY_LEFT_PIN),
+                      now);
 
-  // LEFT lane
-  {
-    LaneRuntime& R = laneRt(LEFT_LANE);
-    bool sEdge = rising_to_active(R.prevS, ls) && (now - R.dS >= DEBOUNCE_S_MS);
-    bool pEdge = rising_to_active(R.prevP, lp) && (now - R.dP >= DEBOUNCE_P_MS);
-
-    // If both edges in the same tick, process P first (bias toward PS)
-    if (pEdge && sEdge) {
-      R.dP = now; handle_P_edge(LEFT_LANE, now);
-      R.dS = now; handle_S_edge(LEFT_LANE, now);
-    } else {
-      if (pEdge) { R.dP = now; handle_P_edge(LEFT_LANE, now); }
-      if (sEdge) { R.dS = now; handle_S_edge(LEFT_LANE, now); }
-    }
-
-    R.prevS = ls; R.prevP = lp;
-  }
-
-  // RIGHT lane (skip entirely in single-lane test)
   if (!settings.singleLaneTest) {
-    LaneRuntime& R = laneRt(RIGHT_LANE);
-    bool sEdge = rising_to_active(R.prevS, rs) && (now - R.dS >= DEBOUNCE_S_MS);
-    bool pEdge = rising_to_active(R.prevP, rp) && (now - R.dP >= DEBOUNCE_P_MS);
-
-    if (pEdge && sEdge) {
-      R.dP = now; handle_P_edge(RIGHT_LANE, now);
-      R.dS = now; handle_S_edge(RIGHT_LANE, now);
-    } else {
-      if (pEdge) { R.dP = now; handle_P_edge(RIGHT_LANE, now); }
-      if (sEdge) { R.dS = now; handle_S_edge(RIGHT_LANE, now); }
-    }
-
-    R.prevS = rs; R.prevP = rp;
+    process_lane_inputs(RIGHT_LANE,
+                        digitalRead(START_RIGHT_PIN),
+                        digitalRead(EARLY_RIGHT_PIN),
+                        now);
   }
 }
 
@@ -404,10 +358,6 @@ float get_total_time(LaneId lane) {
   float total = race.lanes[lane].startTimeSec;
   for (uint8_t i = 0; i < race.lanes[lane].finishedCount; i++) total += race.lanes[lane].dogTimes[i];
   return total;
-}
-unsigned long get_start_to_start_ms(LaneId lane, uint8_t i) {
-  if (i >= DEF_MAX_DOGS) return 0;
-  return race.lanes[lane].s2sMs[i];
 }
 
 void save_current_race() {
