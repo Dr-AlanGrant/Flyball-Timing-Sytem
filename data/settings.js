@@ -1,5 +1,5 @@
 // Settings-page controller kept separate from the live race UI.
-// Loads/saves hardware settings and only reconnects STA Wi-Fi when the
+// Loads/saves hardware settings and only changes STA Wi-Fi when the
 // saved network list actually changes.
 (() => {
   const $ = (s) => document.querySelector(s);
@@ -90,6 +90,8 @@
       if (loadedWifiKey == null) await loadWifiBaseline();
       const wifiKey = JSON.stringify(wifi);
       if (wifiKey !== loadedWifiKey) {
+        // POST /v1/wifi already saves the list and performs the reconnect.
+        // Do not call /v1/wifi/apply a second time.
         const rw = await fetch("/v1/wifi", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -99,10 +101,6 @@
           toast("Wi-Fi save failed");
           return;
         }
-
-        // This endpoint can spend several seconds trying saved STA networks,
-        // so only call it when the Wi-Fi list really changed.
-        await fetch("/v1/wifi/apply", { method: "POST" });
         loadedWifiKey = wifiKey;
       }
 
