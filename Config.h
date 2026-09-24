@@ -25,6 +25,12 @@
 // Most 5×5 panels are serpentine-per-row
 #define SERPENTINE_IN_PANEL 1
 
+// Temporary hardware workaround:
+// The first yellow pair also displays BLUE because the downstream blue panels
+// are currently unreachable after a failed panel data-out path.
+// Set back to 0 after the bad panel is replaced/repaired.
+#define TEMP_BLUE_PANEL_WORKAROUND 1
+
 // ===== Fault indicator mode =====
 // 0 = use external WS2812 “fault strips” AFTER the panels (left/right)
 // 1 = draw faults on the GREEN panel columns (left=col0, right=col4) in red
