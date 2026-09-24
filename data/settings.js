@@ -148,7 +148,7 @@
 
       if (!q.ok || !q.item) return;
 
-      const payload = structuredClone(q.item);
+      const payload = JSON.parse(JSON.stringify(q.item));
       const finishDate = await estimateFinishDate(payload);
 
       payload.finishedAt = finishDate.toISOString();
