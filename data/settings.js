@@ -28,8 +28,33 @@
       setNum("#debounceStart", j.debounceStart);
       setNum("#debounceEarly", j.debounceEarly);
       setNum("#debounceBtn", j.debounceBtn);
+      setNum("#apiUnitNumber", j.apiUnitNumber);
+      const setText = (id, value) => {
+        const el = $(id);
+        if (el && value != null) el.value = value;
+      };
+      setText("#apiEventId", j.apiEventId || "");
+      setText("#apiUrl", j.apiUrl || "");
+      setText("#apiKey", j.apiKey || "");
+      const apiEnabled = $("#apiUploadEnabled");
+      if (apiEnabled) apiEnabled.checked = !!j.apiUploadEnabled;
       const sl = $("#singleLaneTest");
       if (sl) sl.checked = !!j.singleLaneTest;
+      loadApiStatus();
+    } catch (_) {}
+  }
+
+  async function loadApiStatus() {
+    try {
+      const r = await fetch("/v1/api/status", { cache: "no-cache" });
+      if (!r.ok) return;
+      const j = await r.json();
+      const pending = $("#apiPending");
+      const result = $("#apiLastResult");
+      const header = $("#apiDeviceHeader");
+      if (pending) pending.textContent = j.pending ?? "—";
+      if (result) result.textContent = j.lastResult || "—";
+      if (header) header.textContent = j.deviceHeader || "—";
     } catch (_) {}
   }
 
@@ -57,7 +82,12 @@
       debounceStart: num("#debounceStart"),
       debounceEarly: num("#debounceEarly"),
       debounceBtn: num("#debounceBtn"),
-      singleLaneTest: !!$("#singleLaneTest")?.checked
+      singleLaneTest: !!$("#singleLaneTest")?.checked,
+      apiUnitNumber: num("#apiUnitNumber"),
+      apiEventId: ($("#apiEventId")?.value || "").trim(),
+      apiUrl: ($("#apiUrl")?.value || "").trim(),
+      apiKey: $("#apiKey")?.value || "",
+      apiUploadEnabled: !!$("#apiUploadEnabled")?.checked
     };
   }
 
@@ -105,6 +135,7 @@
       }
 
       toast("Saved");
+      loadApiStatus();
     } catch (_) {
       toast("Save failed");
     }
