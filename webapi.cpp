@@ -2,6 +2,7 @@
 #include "Lights.h"
 #include "Settings.h"
 #include "Timing.h"
+#include "ApiUpload.h"
 
 #include <ESPmDNS.h>
 #include <WiFi.h>          // ESP32
@@ -321,6 +322,7 @@ static void handle_reset() {
 
 // ---- Live data & debug ----
 static void handle_data()  { addNoCacheHeaders(); addCORS(); server.send(200,"application/json", live_json()); }
+static void handle_api_status() { addNoCacheHeaders(); addCORS(); server.send(200,"application/json", apiupload_status_json()); }
 
 static void handle_debug_pins() {
   StaticJsonDocument<256> d;
@@ -463,6 +465,7 @@ static void handle_links() {
   a.add("/v1/wifi/scan");
   a.add("/v1/wifi/apply");
   a.add("/v1/settings");
+  a.add("/v1/api/status");
   // debug
   a.add("/v1/selftest");
   a.add("/v1/debug/pins");
@@ -593,6 +596,7 @@ void webapi_begin() {
   server.on("/v1/reset", HTTP_POST, handle_reset);
 
   server.on("/v1/data",  HTTP_GET, handle_data);
+  server.on("/v1/api/status", HTTP_GET, handle_api_status);
   server.on("/v1/debug/pins", HTTP_GET, handle_debug_pins);
   server.on("/v1/selftest", HTTP_GET, handle_selftest);
   server.on("/v1/fs", HTTP_GET, handle_fslist);
