@@ -139,7 +139,6 @@ void taskWebFn(void*) {
     const uint32_t busyStartUs = micros();
     webapi_tick();  // HTTP + WebSocket service (continues during races)
     ota_tick();     // keep OTA responsive on the web core
-    apiupload_tick();// final-result upload/retry; never runs while a race is active
     system_monitor_record_web((uint32_t)(micros() - busyStartUs));
     vTaskDelay(2 / portTICK_PERIOD_MS); // ~2 ms cadence; WS is self-throttled
   }
@@ -182,7 +181,7 @@ void setup() {
 
   // --- subsystems ---
   settings_begin();        // loads defaults, then Settings.json if present
-  apiupload_begin();       // persistent result queue + NTP setup
+  apiupload_begin();       // persistent result queue; browser handles HTTPS
   lights_begin();          // LED panel init + Core-1 command queue
   timing_begin();          // EEPROM ring + clear current race
 
