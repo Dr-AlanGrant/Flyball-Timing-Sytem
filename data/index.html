@@ -218,7 +218,7 @@
             <input id="apiUnitNumber" type="number" min="1" max="99"/>
           </label>
           <label>Event ID
-            <input id="apiEventId" type="text" placeholder="blank = Arizona date from NTP"/>
+            <input id="apiEventId" type="text" placeholder="blank = browser local date"/>
           </label>
           <label>API URL
             <input id="apiUrl" type="text" placeholder="https://...workers.dev/api/data"/>
@@ -231,7 +231,7 @@
             <div class="pill"><span>Pending uploads:</span> <span id="apiPending">—</span></div>
             <div class="pill"><span>Last API result:</span> <span id="apiLastResult">—</span></div>
           </div>
-          <small class="muted">Uses the same box-level payload as the timing scavenger. Uploads run on the network core only after a race ends; failed uploads stay queued in LittleFS and retry later.</small>
+          <small class="muted">Uses the same box-level payload as the timing scavenger. Final races stay queued in LittleFS until this page has internet access and Cloudflare confirms the upload. For multi-day events, setting Event ID manually is recommended.</small>
         </fieldset>
 
         <fieldset>
@@ -329,6 +329,7 @@
           <a class="btn btn--ghost" href="/v1/races?index=0" target="_blank">/v1/races?index=0</a>
           <a class="btn btn--ghost" href="/v1/wifi" target="_blank">/v1/wifi</a>
           <a class="btn btn--ghost" href="/v1/api/status" target="_blank">/v1/api/status</a>
+          <a class="btn btn--ghost" href="/v1/api/pending" target="_blank">/v1/api/pending</a>
           <a class="btn btn--ghost" href="/v1/wifi/scan" target="_blank">/v1/wifi/scan</a>
           <a class="btn btn--ghost" href="/" target="_blank">/ (static)</a>
         </div>
