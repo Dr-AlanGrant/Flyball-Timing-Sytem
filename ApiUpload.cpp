@@ -3,22 +3,27 @@
 #include "Timing.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
 #include <LittleFS.h>
-#include <WiFi.h>
-#include <WiFiClientSecure.h>
-#include <time.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
-static const unsigned long RETRY_MS = 5000;
-static unsigned long lastAttemptMs = 0;
-static int lastHttpCode = 0;
-static String lastResult = "not started";
+static SemaphoreHandle_t gApiMutex = nullptr;
+static String gLastResult = "not started";
+
+static bool lockApi(uint32_t ms = 250) {
+  if (!gApiMutex) return false;
+  return xSemaphoreTake(gApiMutex, pdMS_TO_TICKS(ms)) == pdTRUE;
+}
+
+static void unlockApi() {
+  if (gApiMutex) xSemaphoreGive(gApiMutex);
+}
 
 static bool isQueueFile(const String& name) {
   return name.indexOf("apiq_") >= 0 && name.endsWith(".json");
 }
 
-static uint16_t pendingCount() {
+static uint16_t pendingCountLocked() {
   uint16_t n = 0;
   File root = LittleFS.open("/");
   if (!root) return 0;
@@ -30,42 +35,23 @@ static uint16_t pendingCount() {
   return n;
 }
 
-static String firstPendingPath() {
+static String firstPendingPathLocked() {
   File root = LittleFS.open("/");
   if (!root) return "";
+
   String found;
   for (File f = root.openNextFile(); f; f = root.openNextFile()) {
     String name = String(f.name());
     f.close();
-    if (isQueueFile(name)) { found = name; break; }
+    if (isQueueFile(name)) {
+      found = name;
+      break;
+    }
   }
   root.close();
+
   if (found.length() && found[0] != '/') found = "/" + found;
   return found;
-}
-
-static String isoUtcNow() {
-  time_t now = time(nullptr);
-  if (now < 1700000000) return "";
-  struct tm t;
-  gmtime_r(&now, &t);
-  char b[28];
-  strftime(b, sizeof(b), "%Y-%m-%dT%H:%M:%SZ", &t);
-  return String(b);
-}
-
-static String eventIdNow() {
-  String s = settings.apiEventId;
-  s.trim();
-  if (s.length()) return s;
-
-  time_t now = time(nullptr);
-  if (now < 1700000000) return "";
-  struct tm t;
-  localtime_r(&now, &t);
-  char b[16];
-  strftime(b, sizeof(b), "%Y-%m-%d", &t);
-  return String(b);
 }
 
 static void addLane(JsonObject out, LaneId id) {
@@ -73,11 +59,14 @@ static void addLane(JsonObject out, LaneId id) {
   const bool hasData = L.nextDogToStart > 0 || L.finishedCount > 0;
 
   out["status"] = hasData ? "final" : "idle";
+
   if (L.nextDogToStart > 0) out["start"] = L.startTimeSec;
   else out["start"] = nullptr;
 
   JsonArray times = out.createNestedArray("times");
-  for (uint8_t i=0; i<L.finishedCount; ++i) times.add(L.dogTimes[i]);
+  for (uint8_t i = 0; i < L.finishedCount; ++i) {
+    times.add(L.dogTimes[i]);
+  }
 
   if (L.finishedCount > 0) out["total"] = get_total_time(id);
   else out["total"] = nullptr;
@@ -86,126 +75,142 @@ static void addLane(JsonObject out, LaneId id) {
   out["reset"] = false;
 }
 
-static bool postPayload(const String& payload) {
-  String url = settings.apiUrl;
-  url.trim();
-  if (!settings.apiKey.length()) { lastResult = "pending: API key not set"; return false; }
-  if (WiFi.status() != WL_CONNECTED) { lastResult = "pending: Wi-Fi offline"; return false; }
-
-  HTTPClient http;
-  http.setTimeout(1500);
-  WiFiClient plain;
-  WiFiClientSecure secure;
-  bool ok = false;
-
-  if (url.startsWith("https://")) {
-    secure.setInsecure();
-    ok = http.begin(secure, url);
-  } else if (url.startsWith("http://")) {
-    ok = http.begin(plain, url);
-  }
-  if (!ok) { lastResult = "pending: invalid API URL"; return false; }
-
-  http.addHeader("Content-Type", "application/json");
-  http.addHeader("X-Device-Id", "timingbox" + String(settings.apiUnitNumber));
-  http.addHeader("X-API-Key", settings.apiKey);
-
-  const int code = http.POST(payload);
-  lastHttpCode = code;
-  String body = code > 0 ? http.getString() : "";
-  body.trim();
-  if (body.length() > 100) body = body.substring(0,100) + "...";
-  http.end();
-
-  if (code >= 200 && code < 300) {
-    lastResult = "sent: HTTP " + String(code);
-    return true;
-  }
-  lastResult = code > 0 ? "pending: HTTP " + String(code) : "pending: HTTP error " + String(code);
-  if (body.length()) lastResult += " " + body;
-  return false;
-}
-
 void apiupload_begin() {
   LittleFS.begin();
-  configTzTime("MST7", "pool.ntp.org", "time.cloudflare.com");
-  lastResult = pendingCount() ? "pending queue restored" : "ready";
+  if (!gApiMutex) gApiMutex = xSemaphoreCreateMutex();
+
+  if (lockApi()) {
+    const uint16_t n = pendingCountLocked();
+    gLastResult = n ? "pending queue restored" : "ready";
+    unlockApi();
+  }
 }
 
 void apiupload_queue_final() {
   if (!settings.apiUploadEnabled) {
-    lastResult = "upload disabled; race saved locally";
-    return;
-  }
-
-  String eventId = eventIdNow();
-  if (!eventId.length()) {
-    lastResult = "not queued: set Event ID or connect for time sync";
+    gLastResult = "upload disabled; race saved locally";
     return;
   }
 
   settings.apiRunCounter++;
   if (!settings.apiRunCounter) settings.apiRunCounter = 1;
   const uint32_t run = settings.apiRunCounter;
-  settings_save();
+
+  // Persist the run counter first so a reboot cannot reuse a run ID.
+  if (!settings_save()) {
+    gLastResult = "warning: run counter save failed";
+  }
 
   DynamicJsonDocument doc(4096);
   doc["unit"] = settings.apiUnitNumber;
-  doc["eventId"] = eventId;
+  doc["eventId"] = settings.apiEventId;  // blank means browser fills local date
   doc["run"] = run;
   doc["status"] = "final";
   doc["rev"] = 1;
   doc["fw"] = settings.version;
-
-  String ts = isoUtcNow();
-  if (ts.length()) doc["finishedAt"] = ts;
-  else doc["finishedAt"] = nullptr;
+  doc["finishedAt"] = nullptr;           // browser fills ISO time before upload
+  doc["_queuedAtMs"] = (uint32_t)millis();
 
   JsonObject lanes = doc.createNestedObject("lanes");
   addLane(lanes.createNestedObject("left"), LEFT_LANE);
   addLane(lanes.createNestedObject("right"), RIGHT_LANE);
 
+  if (!lockApi()) {
+    gLastResult = "ERROR: API queue busy";
+    return;
+  }
+
   char path[32];
   snprintf(path, sizeof(path), "/apiq_%lu.json", (unsigned long)run);
+
   File f = LittleFS.open(path, "w");
   if (!f || serializeJson(doc, f) == 0) {
     if (f) f.close();
-    lastResult = "ERROR: API queue write failed";
+    gLastResult = "ERROR: API queue write failed";
+    unlockApi();
     return;
   }
+
   f.close();
-  lastResult = "queued run " + String(run);
+  gLastResult = "queued run " + String(run);
+  unlockApi();
 }
 
-void apiupload_tick() {
-  if (!settings.apiUploadEnabled) return;
-  if (race.state != RS_IDLE && race.state != RS_ENDED) return;
+String apiupload_pending_json() {
+  StaticJsonDocument<4608> out;
 
-  unsigned long now = millis();
-  if (now - lastAttemptMs < RETRY_MS) return;
-  lastAttemptMs = now;
+  if (!lockApi()) {
+    out["ok"] = false;
+    out["error"] = "queue busy";
+    String s; serializeJson(out, s); return s;
+  }
 
-  String path = firstPendingPath();
-  if (!path.length()) return;
+  const uint16_t count = pendingCountLocked();
+  out["ok"] = true;
+  out["pending"] = count;
 
-  File f = LittleFS.open(path, "r");
-  if (!f) return;
-  String payload = f.readString();
-  f.close();
+  if (count > 0) {
+    const String path = firstPendingPathLocked();
+    File f = LittleFS.open(path, "r");
+    if (f) {
+      DynamicJsonDocument item(4096);
+      DeserializationError e = deserializeJson(item, f);
+      f.close();
+      if (!e) out["item"].set(item.as<JsonVariantConst>());
+      else {
+        out["ok"] = false;
+        out["error"] = "queued JSON invalid";
+      }
+    } else {
+      out["ok"] = false;
+      out["error"] = "queued file open failed";
+    }
+  }
 
-  if (postPayload(payload)) LittleFS.remove(path);
+  unlockApi();
+
+  String s;
+  s.reserve(1400);
+  serializeJson(out, s);
+  return s;
+}
+
+bool apiupload_ack(uint32_t run) {
+  if (!run) return false;
+  if (!lockApi()) return false;
+
+  char path[32];
+  snprintf(path, sizeof(path), "/apiq_%lu.json", (unsigned long)run);
+
+  const bool existed = LittleFS.exists(path);
+  const bool removed = existed && LittleFS.remove(path);
+
+  if (removed) gLastResult = "browser uploaded run " + String(run);
+  else if (!existed) gLastResult = "ACK ignored: run not queued";
+  else gLastResult = "ERROR: queue ACK delete failed";
+
+  unlockApi();
+  return removed;
 }
 
 String apiupload_status_json() {
   StaticJsonDocument<768> d;
+
   d["enabled"] = settings.apiUploadEnabled;
   d["unit"] = settings.apiUnitNumber;
   d["deviceHeader"] = "timingbox" + String(settings.apiUnitNumber);
   d["eventId"] = settings.apiEventId;
-  d["pending"] = pendingCount();
-  d["lastHttpCode"] = lastHttpCode;
-  d["lastResult"] = lastResult;
+  d["transport"] = "browser";
   d["runCounter"] = settings.apiRunCounter;
+  d["lastResult"] = gLastResult;
+
+  if (lockApi()) {
+    d["pending"] = pendingCountLocked();
+    unlockApi();
+  } else {
+    d["pending"] = nullptr;
+  }
+
   String out;
   serializeJson(d, out);
   return out;
