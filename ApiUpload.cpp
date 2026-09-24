@@ -137,7 +137,7 @@ void apiupload_queue_final() {
 }
 
 String apiupload_pending_json() {
-  StaticJsonDocument<4608> out;
+  DynamicJsonDocument out(4608);
 
   if (!lockApi()) {
     out["ok"] = false;
