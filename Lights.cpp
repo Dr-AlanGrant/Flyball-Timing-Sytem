@@ -114,7 +114,17 @@ bool lights_is_fully_aligned() {
 
 // ===== Tree phases =====
 static inline void show_none()    { fillAll(COL_OFF); }
-static inline void show_blue()    { fillPanel(P_BLUE_F, COL_BLUE);  fillPanel(P_BLUE_B, COL_BLUE); }
+static inline void show_blue() {
+#if TEMP_BLUE_PANEL_WORKAROUND
+  // TEMP: use the first yellow pair for BLUE. The normal sequence redraws
+  // these same panels yellow at Y1, so they visibly switch BLUE -> YELLOW.
+  fillPanel(P_Y1_F, COL_BLUE);
+  fillPanel(P_Y1_B, COL_BLUE);
+#else
+  fillPanel(P_BLUE_F, COL_BLUE);
+  fillPanel(P_BLUE_B, COL_BLUE);
+#endif
+}
 static inline void show_yellow1() { fillPanel(P_Y1_F,  COL_YELL);   fillPanel(P_Y1_B,  COL_YELL); }
 static inline void show_yellow2() { fillPanel(P_Y2_F,  COL_YELL);   fillPanel(P_Y2_B,  COL_YELL); }
 static inline void show_green()   { fillPanel(P_GRN_F, COL_GREEN);  fillPanel(P_GRN_B, COL_GREEN); }
