@@ -67,7 +67,7 @@ static inline int clampi(int v, int lo, int hi){ if (v < lo) return lo; if (v > 
 
 // ---- JSON helpers ----
 String settings_as_json() {
-  StaticJsonDocument<3072> doc;
+  StaticJsonDocument<4096> doc;
   doc["version"]         = settings.version;
   doc["deviceId"]        = settings.deviceId;
   doc["deviceName"]      = settings.deviceName;
@@ -133,7 +133,7 @@ static void wifi_list_add(const String& ssid, const String& pass) {
 }
 
 bool settings_from_json(const String& s) {
-  StaticJsonDocument<3072> doc;
+  StaticJsonDocument<4096> doc;
   auto err = deserializeJson(doc, s);
   if (err) return false;
 
