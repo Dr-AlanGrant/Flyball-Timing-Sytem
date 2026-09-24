@@ -323,6 +323,20 @@ static void handle_reset() {
 // ---- Live data & debug ----
 static void handle_data()  { addNoCacheHeaders(); addCORS(); server.send(200,"application/json", live_json()); }
 static void handle_api_status() { addNoCacheHeaders(); addCORS(); server.send(200,"application/json", apiupload_status_json()); }
+static void handle_api_pending() { addNoCacheHeaders(); addCORS(); server.send(200,"application/json", apiupload_pending_json()); }
+static void handle_api_ack() {
+  addNoCacheHeaders(); addCORS();
+  if (server.method() == HTTP_OPTIONS) { server.send(204); return; }
+  if (!server.hasArg("plain")) { server.send(400, "application/json", "{\"ok\":false,\"error\":\"missing body\"}"); return; }
+
+  StaticJsonDocument<128> d;
+  DeserializationError e = deserializeJson(d, server.arg("plain"));
+  if (e || !d.containsKey("run")) { server.send(400, "application/json", "{\"ok\":false,\"error\":\"run required\"}"); return; }
+
+  const uint32_t run = d["run"].as<uint32_t>();
+  const bool ok = apiupload_ack(run);
+  server.send(ok ? 200 : 404, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+}
 
 static void handle_debug_pins() {
   StaticJsonDocument<256> d;
@@ -466,6 +480,7 @@ static void handle_links() {
   a.add("/v1/wifi/apply");
   a.add("/v1/settings");
   a.add("/v1/api/status");
+  a.add("/v1/api/pending");
   // debug
   a.add("/v1/selftest");
   a.add("/v1/debug/pins");
@@ -597,6 +612,9 @@ void webapi_begin() {
 
   server.on("/v1/data",  HTTP_GET, handle_data);
   server.on("/v1/api/status", HTTP_GET, handle_api_status);
+  server.on("/v1/api/pending", HTTP_GET, handle_api_pending);
+  server.on("/v1/api/ack", HTTP_OPTIONS, [](){ addCORS(); server.send(204); });
+  server.on("/v1/api/ack", HTTP_POST, handle_api_ack);
   server.on("/v1/debug/pins", HTTP_GET, handle_debug_pins);
   server.on("/v1/selftest", HTTP_GET, handle_selftest);
   server.on("/v1/fs", HTTP_GET, handle_fslist);
