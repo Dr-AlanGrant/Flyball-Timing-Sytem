@@ -3,6 +3,7 @@
 #include "Settings.h"
 #include "WebApi.h"
 #include "Lights.h"
+#include "ApiUpload.h"
 #include <EEPROM.h>
 #include <math.h>
 
@@ -291,6 +292,7 @@ void timing_end() {
   lights_set_winner(race.winner);
 
   save_current_race();
+  apiupload_queue_final();  // persistent queue only; network POST happens on Core 0
   lights_show_ended();
   ws_broadcast_live();
   DBG("[end] ENDED winner=%d\n", (int)race.winner);
