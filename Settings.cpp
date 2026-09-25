@@ -22,7 +22,7 @@ static inline String deviceId12() {
 
 // ---- defaults ----
 static void load_defaults() {
-  settings.version       = "1.6.5-test2";
+  settings.version       = "1.6.5-test3";
   settings.deviceId      = deviceId12();
   settings.deviceName    = "Flyball Timer";
 
@@ -55,7 +55,6 @@ static void load_defaults() {
   settings.apiUnitNumber    = 1;
   settings.apiEventId       = "";
   settings.apiUrl           = "https://flyball-timing-api.flyball-timing-api.workers.dev/api/data";
-  settings.apiKey           = "";
   settings.apiUploadEnabled = false;
   settings.apiRunCounter    = 0;
 
@@ -87,7 +86,6 @@ String settings_as_json() {
   doc["apiUnitNumber"]    = settings.apiUnitNumber;
   doc["apiEventId"]       = settings.apiEventId;
   doc["apiUrl"]           = settings.apiUrl;
-  doc["apiKey"]           = settings.apiKey;
   doc["apiUploadEnabled"] = settings.apiUploadEnabled;
   doc["apiRunCounter"]    = settings.apiRunCounter;
 
@@ -155,7 +153,6 @@ bool settings_from_json(const String& s) {
   if (doc.containsKey("apiUnitNumber"))    settings.apiUnitNumber    = clampi(doc["apiUnitNumber"].as<int>(), 1, 99);
   if (doc.containsKey("apiEventId"))       settings.apiEventId       = (const char*)doc["apiEventId"];
   if (doc.containsKey("apiUrl"))           settings.apiUrl           = (const char*)doc["apiUrl"];
-  if (doc.containsKey("apiKey"))           settings.apiKey           = (const char*)doc["apiKey"];
   if (doc.containsKey("apiUploadEnabled")) settings.apiUploadEnabled = doc["apiUploadEnabled"].as<bool>();
   if (doc.containsKey("apiRunCounter"))    settings.apiRunCounter    = doc["apiRunCounter"].as<uint32_t>();
 
