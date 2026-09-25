@@ -5,6 +5,7 @@
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
 
+  const API_KEY_STORAGE = "flyballCloudflareApiKey";
   let loadedWifiKey = null;
   let apiConfig = null;
   let apiDrainBusy = false;
@@ -35,7 +36,7 @@
       unit: Number(j.apiUnitNumber) || 1,
       eventId: (j.apiEventId || "").trim(),
       url: (j.apiUrl || "").trim(),
-      key: j.apiKey || ""
+      key: localStorage.getItem(API_KEY_STORAGE) || ""
     };
   }
 
@@ -69,7 +70,7 @@
 
       setText("#apiEventId", j.apiEventId || "");
       setText("#apiUrl", j.apiUrl || "");
-      setText("#apiKey", j.apiKey || "");
+      setText("#apiKey", localStorage.getItem(API_KEY_STORAGE) || "");
 
       const apiEnabled = $("#apiUploadEnabled");
       if (apiEnabled) apiEnabled.checked = !!j.apiUploadEnabled;
@@ -228,7 +229,6 @@
       apiUnitNumber: num("#apiUnitNumber"),
       apiEventId: ($("#apiEventId")?.value || "").trim(),
       apiUrl: ($("#apiUrl")?.value || "").trim(),
-      apiKey: $("#apiKey")?.value || "",
       apiUploadEnabled: !!$("#apiUploadEnabled")?.checked
     };
   }
@@ -247,6 +247,7 @@
   async function saveSettings() {
     const settings = readDeviceSettings();
     const wifi = readWifi();
+    const browserApiKey = $("#apiKey")?.value || "";
 
     try {
       const rs = await fetch("/v1/settings", {
@@ -260,6 +261,8 @@
         return;
       }
 
+      if (browserApiKey) localStorage.setItem(API_KEY_STORAGE, browserApiKey);
+      else localStorage.removeItem(API_KEY_STORAGE);
       cacheApiConfig(settings);
 
       if (loadedWifiKey == null) await loadWifiBaseline();
