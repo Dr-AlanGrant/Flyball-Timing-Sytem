@@ -48,7 +48,6 @@ struct Settings {
   uint8_t  apiUnitNumber = 1;
   String   apiEventId;       // optional manual override; blank = NTP date
   String   apiUrl;
-  String   apiKey;
   bool     apiUploadEnabled = false;
   uint32_t apiRunCounter = 0;
 
