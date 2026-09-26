@@ -25,6 +25,7 @@
     lastLiveSeq: null,         // firmware revision counter for stale/gap detection
     lastLiveAt: 0,
     lastLiveSource: "",
+    lastWsAt: 0,
     LS_WINSTYLE: "ft_winner_style", // "backwash"|"crown"|"both"|"off" (optional UI bling)
     LS_THEME: "ft_theme",      // "dark"|"light"
   };
@@ -387,8 +388,9 @@
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(`${proto}://${location.host}:81/`);
       app.ws = ws;
-      ws.onopen = ()=>{ fetchLive(); };
+      ws.onopen = ()=>{ app.lastWsAt = Date.now(); fetchLive(); };
       ws.onmessage = (ev)=>{
+        app.lastWsAt = Date.now();
         try{ renderLive(JSON.parse(ev.data), "ws"); }catch{}
       };
       ws.onclose = ()=>{
@@ -420,6 +422,17 @@
     clearTimeout(app.pollTimer);
     app.pollTimer = setTimeout(async ()=>{
       await fetchLive();
+
+      // The ESP sends WS snapshots every ~250 ms while a client is attached.
+      // If an open socket goes silent during a race, force a reconnect instead
+      // of trusting a half-dead connection indefinitely.
+      const active = app.lastState === 1 || app.lastState === 2 || app.lastState === 3;
+      if (active && app.ws?.readyState === WebSocket.OPEN &&
+          app.lastWsAt && Date.now() - app.lastWsAt > 1500) {
+        console.warn("[live] WebSocket stale; reconnecting");
+        app.ws.close();
+      }
+
       schedulePoll();
     }, pollDelayMs());
   }
