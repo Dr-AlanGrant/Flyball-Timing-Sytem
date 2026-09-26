@@ -15,6 +15,7 @@ static volatile uint32_t gNextAttemptMs = 0;
 
 static const uint32_t RETRY_MS = 15000;
 static const uint32_t NEXT_ITEM_MS = 250;
+static const uint32_t AFTER_RACE_DELAY_MS = 750;
 static const char* DEVICE_HEADER = "Light Tree Pero";
 
 static bool lockApi(uint32_t ms = 250) {
@@ -159,7 +160,8 @@ void apiupload_queue_final() {
 
   f.close();
   gLastResult = "queued run " + String(run);
-  gNextAttemptMs = 0;
+  // Give the local tablet UI first shot at the final race state before TLS starts.
+  gNextAttemptMs = millis() + AFTER_RACE_DELAY_MS;
   unlockApi();
 }
 
