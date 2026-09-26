@@ -128,8 +128,9 @@ void taskTimingFn(void*) {
 // Runs on Core 0 (networking + OTA)
 void taskWebFn(void*) {
   for (;;) {
-    webapi_tick();  // HTTP + WebSocket service (continues during races)
-    ota_tick();     // keep OTA responsive on the web core
+    webapi_tick();      // HTTP + WebSocket service (continues during races)
+    ota_tick();         // keep OTA responsive on the web core
+    apiupload_tick();   // direct Cloudflare upload/retry on Core 0
     vTaskDelay(2 / portTICK_PERIOD_MS); // ~2 ms cadence; WS is self-throttled
   }
 }
