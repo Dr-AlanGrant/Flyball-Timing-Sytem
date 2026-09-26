@@ -367,14 +367,15 @@
       applyWinnerUI(-1);
     }
 
-    // On transition to ENDED, save the current lineup to device
-    if (app.lastState !== j.state && j.state === 4 /* ENDED */) {
-      // The ESP32 has already queued the final result before broadcasting ENDED.
-      // Tell settings.js to forward it to Cloudflare immediately.
+    // On transition to ENDED, save the current lineup to the light tree.
+    // Update lastState before awaiting the POST so overlapping WS/poll frames
+    // cannot trigger duplicate lineup saves.
+    const stateChanged = app.lastState !== j.state;
+    app.lastState = j.state;
+    if (stateChanged && j.state === 4 /* ENDED */) {
       const seqStart = j.startedAt || 0;
       await saveLineupForRace(seqStart);
     }
-    app.lastState = j.state;
 
     renderDebug(j);
     renderNet(j.net);
