@@ -46,7 +46,7 @@ struct Settings {
 
   // Cloudflare final-result API
   uint8_t  apiUnitNumber = 1;
-  String   apiEventId;       // optional manual override; blank = NTP date
+  String   apiEventId;       // optional manual override; blank = server receive date
   String   apiUrl;
   String   apiKey;
   bool     apiUploadEnabled = false;
