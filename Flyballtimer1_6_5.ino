@@ -7,7 +7,6 @@
 #include "WebApi.h"
 #include "Ota.h"
 #include "UpdateWeb.h"
-#include "SystemMonitor.h"
 #include "ApiUpload.h"
 
 // ---------- Button debounce state ----------
@@ -36,8 +35,6 @@ TaskHandle_t taskWeb    = nullptr; // Core 0: HTTP + WebSocket + OTA
 
 // Runs on Core 1 (time-critical: inputs + lights)
 void taskTimingFn(void*) {
-  system_monitor_timing_started();
-
   // Snapshot initial button levels
   lastStartBtn = readBtn(BTN_START_STOP_PIN);
   lastResetBtn = readBtn(BTN_RESET_PIN);
@@ -48,7 +45,6 @@ void taskTimingFn(void*) {
   int lastState = -1;
 
   for (;;) {
-    const uint32_t busyStartUs = micros();
     const unsigned long now = millis();
     const uint16_t db = getBtnDebounce();
 
@@ -124,8 +120,6 @@ void taskTimingFn(void*) {
       lastState = (int)race.state;
     }
 
-    system_monitor_record_timing((uint32_t)(micros() - busyStartUs));
-
     // Give the scheduler a breath (~1 ms)
     vTaskDelay(1 / portTICK_PERIOD_MS);
   }
@@ -133,13 +127,10 @@ void taskTimingFn(void*) {
 
 // Runs on Core 0 (networking + OTA)
 void taskWebFn(void*) {
-  system_monitor_web_started();
-
   for (;;) {
     const uint32_t busyStartUs = micros();
     webapi_tick();  // HTTP + WebSocket service (continues during races)
     ota_tick();     // keep OTA responsive on the web core
-    system_monitor_record_web((uint32_t)(micros() - busyStartUs));
     vTaskDelay(2 / portTICK_PERIOD_MS); // ~2 ms cadence; WS is self-throttled
   }
 }
@@ -187,7 +178,6 @@ void setup() {
 
   // Register auxiliary HTTP routes before webapi_begin() starts the server.
   updateweb_begin();
-  system_monitor_begin();
   webapi_begin();          // Wi-Fi AP + optional STA + HTTP/WS
   ota_begin("flyball", nullptr);
 
