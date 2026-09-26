@@ -31,7 +31,8 @@ static inline uint16_t getBtnDebounce() {
 
 // ---------- FreeRTOS tasks ----------
 TaskHandle_t taskTiming = nullptr; // Core 1: buttons + sensors + LEDs
-TaskHandle_t taskWeb    = nullptr; // Core 0: HTTP + WebSocket + OTA + uploads
+TaskHandle_t taskWeb    = nullptr; // Core 0: HTTP + WebSocket + OTA
+TaskHandle_t taskUpload = nullptr; // Core 0: low-priority Cloudflare upload/retry
 
 // Runs on Core 1 (time-critical: inputs + lights)
 void taskTimingFn(void*) {
@@ -125,13 +126,20 @@ void taskTimingFn(void*) {
   }
 }
 
-// Runs on Core 0 (networking + OTA + direct upload)
+// Runs on Core 0 (latency-sensitive local networking + OTA)
 void taskWebFn(void*) {
   for (;;) {
-    webapi_tick();      // HTTP + WebSocket service (continues during races)
-    ota_tick();         // ArduinoOTA on Core 0
-    apiupload_tick();   // direct Cloudflare upload/retry on Core 0
-    vTaskDelay(2 / portTICK_PERIOD_MS); // ~2 ms cadence; WS is self-throttled
+    webapi_tick();      // HTTP + WebSocket service
+    ota_tick();         // ArduinoOTA stays responsive
+    vTaskDelay(2 / portTICK_PERIOD_MS);
+  }
+}
+
+// Runs on Core 0 at lower priority so TLS can never hold up the tablet UI.
+void taskUploadFn(void*) {
+  for (;;) {
+    apiupload_tick();
+    vTaskDelay(10 / portTICK_PERIOD_MS);
   }
 }
 
@@ -172,7 +180,7 @@ void setup() {
 
   // --- subsystems ---
   settings_begin();        // loads defaults, then Settings.json if present
-  apiupload_begin();       // persistent result queue; browser handles HTTPS
+  apiupload_begin();       // persistent result queue + direct HTTPS sender
   lights_begin();          // LED panel init + Core-1 command queue
   timing_begin();          // EEPROM ring + clear current race
 
@@ -186,8 +194,9 @@ void setup() {
 
   // --- Start tasks on specific cores ---
   // Core map: 0 = PRO_CPU (Wi-Fi/Net), 1 = APP_CPU (user app)
-  xTaskCreatePinnedToCore(taskTimingFn, "taskTiming", 4096, nullptr, 3, &taskTiming, 1); // Core 1, higher prio
-  xTaskCreatePinnedToCore(taskWebFn,    "taskWeb",    6144, nullptr, 2, &taskWeb,    0); // Core 0
+  xTaskCreatePinnedToCore(taskTimingFn, "taskTiming", 4096, nullptr, 3, &taskTiming, 1); // Core 1
+  xTaskCreatePinnedToCore(taskWebFn,    "taskWeb",    6144, nullptr, 3, &taskWeb,    0); // Core 0, UI first
+  xTaskCreatePinnedToCore(taskUploadFn, "taskUpload", 8192, nullptr, 1, &taskUpload, 0); // Core 0, low priority
 
   // Tell the UI our initial state
   ws_broadcast_live();
