@@ -68,6 +68,16 @@ static void addLane(JsonObject out, LaneId id) {
     times.add(L.dogTimes[i]);
   }
 
+  // Structured fault list uses 1-based dog numbers. Dog 1 is a false/early
+  // start relative to green; dog 2+ faults are early passes.
+  JsonArray faults = out.createNestedArray("faults");
+  for (uint8_t i = 0; i < L.nextDogToStart; ++i) {
+    if (!L.dogFaults[i]) continue;
+    JsonObject fault = faults.createNestedObject();
+    fault["dog"] = i + 1;
+    fault["type"] = (i == 0) ? "early_start" : "early_pass";
+  }
+
   if (L.finishedCount > 0) out["total"] = get_total_time(id);
   else out["total"] = nullptr;
 
@@ -198,7 +208,7 @@ String apiupload_status_json() {
 
   d["enabled"] = settings.apiUploadEnabled;
   d["unit"] = settings.apiUnitNumber;
-  d["deviceHeader"] = "timingbox" + String(settings.apiUnitNumber);
+  d["deviceHeader"] = "Light Tree Pero";
   d["eventId"] = settings.apiEventId;
   d["transport"] = "browser";
   d["runCounter"] = settings.apiRunCounter;
