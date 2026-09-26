@@ -5,6 +5,7 @@
 #include "Lights.h"
 #include "Timing.h"
 #include "WebApi.h"
+#include "Ota.h"
 #include "UpdateWeb.h"
 #include "ApiUpload.h"
 
@@ -30,7 +31,7 @@ static inline uint16_t getBtnDebounce() {
 
 // ---------- FreeRTOS tasks ----------
 TaskHandle_t taskTiming = nullptr; // Core 1: buttons + sensors + LEDs
-TaskHandle_t taskWeb    = nullptr; // Core 0: HTTP + WebSocket + uploads
+TaskHandle_t taskWeb    = nullptr; // Core 0: HTTP + WebSocket + OTA + uploads
 
 // Runs on Core 1 (time-critical: inputs + lights)
 void taskTimingFn(void*) {
@@ -124,10 +125,11 @@ void taskTimingFn(void*) {
   }
 }
 
-// Runs on Core 0 (networking + direct upload)
+// Runs on Core 0 (networking + OTA + direct upload)
 void taskWebFn(void*) {
   for (;;) {
     webapi_tick();      // HTTP + WebSocket service (continues during races)
+    ota_tick();         // ArduinoOTA on Core 0
     apiupload_tick();   // direct Cloudflare upload/retry on Core 0
     vTaskDelay(2 / portTICK_PERIOD_MS); // ~2 ms cadence; WS is self-throttled
   }
@@ -177,6 +179,7 @@ void setup() {
   // Register auxiliary HTTP routes before webapi_begin() starts the server.
   updateweb_begin();
   webapi_begin();          // Wi-Fi AP + optional STA + HTTP/WS
+  ota_begin("flyball", nullptr);
 
   // Help web UI responsiveness on mobile/STA
   WiFi.setSleep(false);
