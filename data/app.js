@@ -19,8 +19,12 @@
   const app = {
     ws: null,
     pollTimer: null,
+    pollBusy: false,
     deviceEpochBaseMs: null,   // Date.now() - j.nowMs (if firmware provides nowMs)
     lastState: null,           // track transitions to ENDED
+    lastLiveSeq: null,         // firmware revision counter for stale/gap detection
+    lastLiveAt: 0,
+    lastLiveSource: "",
     LS_WINSTYLE: "ft_winner_style", // "backwash"|"crown"|"both"|"off" (optional UI bling)
     LS_THEME: "ft_theme",      // "dark"|"light"
   };
@@ -320,8 +324,27 @@
     if (rssi)    rssi.textContent    = (typeof net.rssi === "number" && net.rssi !== 0) ? `${net.rssi} dBm` : "—";
   }
 
-  async function renderLive(j){
+  async function renderLive(j, source = "unknown"){
     if (!j) return;
+
+    const seq = Number(j.liveSeq);
+    if (Number.isFinite(seq)) {
+      // Ignore an older HTTP response that arrives after a newer WebSocket frame.
+      if (app.lastLiveSeq != null && seq < app.lastLiveSeq) return;
+
+      if (app.lastLiveSeq != null && seq > app.lastLiveSeq + 1) {
+        console.warn("[live] revision gap", {
+          from: app.lastLiveSeq,
+          to: seq,
+          source,
+          gap: seq - app.lastLiveSeq - 1
+        });
+      }
+      app.lastLiveSeq = seq;
+    }
+
+    app.lastLiveAt = Date.now();
+    app.lastLiveSource = source;
     calibrateEpoch(j);
 
     $("#stateVal") && ($("#stateVal").textContent = STATE_NAMES[j.state ?? 0]);
@@ -357,27 +380,51 @@
     renderNet(j.net);
   }
 
-  // ---------- Transport (WS first, poll fallback) ----------
+  // ---------- Transport (WS primary + always-on HTTP safety net) ----------
   function connectWS(){
     try{
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(`${proto}://${location.host}:81/`);
       app.ws = ws;
-      ws.onopen = ()=>{ fetchLive(); clearInterval(app.pollTimer); };
-      ws.onmessage = (ev)=>{ try{ renderLive(JSON.parse(ev.data)); }catch{} };
-      ws.onclose = ()=>{ startPolling(); setTimeout(connectWS, 1500); };
+      ws.onopen = ()=>{ fetchLive(); };
+      ws.onmessage = (ev)=>{
+        try{ renderLive(JSON.parse(ev.data), "ws"); }catch{}
+      };
+      ws.onclose = ()=>{
+        if (app.ws === ws) app.ws = null;
+        setTimeout(connectWS, 1500);
+      };
       ws.onerror = ()=> ws.close();
-    }catch{ startPolling(); }
+    }catch{
+      setTimeout(connectWS, 1500);
+    }
   }
+
   async function fetchLive(){
+    if (app.pollBusy) return;
+    app.pollBusy = true;
     try{
       const r = await fetch("/v1/data", { cache:"no-cache" });
-      if (r.ok) renderLive(await r.json());
+      if (r.ok) await renderLive(await r.json(), "poll");
     }catch{}
+    finally{ app.pollBusy = false; }
   }
+
+  function pollDelayMs(){
+    // COUNTDOWN/GREEN/RUNNING: keep the tablet within ~250 ms even if WS stalls.
+    return (app.lastState === 1 || app.lastState === 2 || app.lastState === 3) ? 250 : 1000;
+  }
+
+  function schedulePoll(){
+    clearTimeout(app.pollTimer);
+    app.pollTimer = setTimeout(async ()=>{
+      await fetchLive();
+      schedulePoll();
+    }, pollDelayMs());
+  }
+
   function startPolling(){
-    clearInterval(app.pollTimer);
-    app.pollTimer = setInterval(fetchLive, 500);
+    schedulePoll();
   }
 
   // ---------- Previous Races ----------
