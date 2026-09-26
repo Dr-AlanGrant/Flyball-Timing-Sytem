@@ -224,14 +224,14 @@
           </label>
           <label>API Key
             <input id="apiKey" type="password" autocomplete="off"/>
-            <small class="muted">Saved only in this browser, not on the ESP32.</small>
+            <small class="muted">Saved on the light tree for direct Cloudflare uploads.</small>
           </label>
           <div class="status">
             <div class="pill"><span>Device header:</span> <span id="apiDeviceHeader">—</span></div>
             <div class="pill"><span>Pending uploads:</span> <span id="apiPending">—</span></div>
             <div class="pill"><span>Last API result:</span> <span id="apiLastResult">—</span></div>
           </div>
-          <small class="muted">Uses the same box-level payload as the timing scavenger. Final races stay queued in LittleFS until this page has internet access and Cloudflare confirms the upload. For multi-day events, setting Event ID manually is recommended.</small>
+          <small class="muted">Uses the same box-level payload as the timing scavenger. Final races stay queued in LittleFS until the light tree has internet access and Cloudflare confirms the upload. The tree retries automatically. For multi-day events, setting Event ID manually is recommended.</small>
         </fieldset>
 
         <fieldset>
