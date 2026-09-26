@@ -128,7 +128,6 @@ void taskTimingFn(void*) {
 // Runs on Core 0 (networking + OTA)
 void taskWebFn(void*) {
   for (;;) {
-    const uint32_t busyStartUs = micros();
     webapi_tick();  // HTTP + WebSocket service (continues during races)
     ota_tick();     // keep OTA responsive on the web core
     vTaskDelay(2 / portTICK_PERIOD_MS); // ~2 ms cadence; WS is self-throttled
