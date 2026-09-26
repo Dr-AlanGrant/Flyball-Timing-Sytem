@@ -80,6 +80,11 @@ static void build_live_json(JsonDocument& doc) {
     left["start"] = get_start_time(LEFT_LANE);
     left["total"] = get_total_time(LEFT_LANE);
 
+    const bool leftHasOpenDog = L.nextDogToStart > L.finishedCount;
+    const bool leftLiveFault = leftHasOpenDog && L.dogFaults[L.finishedCount];
+    left["liveFault"] = leftLiveFault;
+    left["liveFaultDog"] = leftLiveFault ? (int)(L.finishedCount + 1) : 0;
+
     auto times  = left.createNestedArray("times");
     auto faults = left.createNestedArray("faults");
 
@@ -97,6 +102,11 @@ static void build_live_json(JsonDocument& doc) {
     right["count"] = get_count(RIGHT_LANE);
     right["start"] = get_start_time(RIGHT_LANE);
     right["total"] = get_total_time(RIGHT_LANE);
+
+    const bool rightHasOpenDog = R.nextDogToStart > R.finishedCount;
+    const bool rightLiveFault = rightHasOpenDog && R.dogFaults[R.finishedCount];
+    right["liveFault"] = rightLiveFault;
+    right["liveFaultDog"] = rightLiveFault ? (int)(R.finishedCount + 1) : 0;
 
     auto times  = right.createNestedArray("times");
     auto faults = right.createNestedArray("faults");
