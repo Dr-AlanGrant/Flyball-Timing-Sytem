@@ -8,10 +8,10 @@
 #include <math.h>
 
 /*
-  Ultra-simple, order-only pass logic with 3s full lockout:
+  Ultra-simple, order-only pass logic with 2.5s full lockout:
 
   - S-authoritative: each accepted S FINISHes the open dog (if any) and STARTs the next.
-  - After every accepted S, we block BOTH S and P for BLOCK_BOTH_MS (3.0 s).
+  - After every accepted S, we block BOTH S and P for BLOCK_BOTH_MS (2.5 s).
   - After the block ends, we look ONLY at order to judge the next S:
       * If a P occurs before that S -> legal (PS).
       * If that S arrives before any P -> early pass fault (SP).
@@ -28,8 +28,8 @@
   #define DBG(...)
 #endif
 
-// 3-second "no sensors at all" after every accepted S
-static const uint16_t BLOCK_BOTH_MS       = 3000;
+// 2.5-second "no sensors at all" after every accepted S
+static const uint16_t BLOCK_BOTH_MS       = 2500;
 
 // End protection (UI stop)
 static const unsigned long END_LOCKOUT_MS = 5000;
@@ -191,7 +191,7 @@ static void handle_S_edge(LaneId lane, unsigned long tS) {
   LaneRuntime& R = laneRt(lane);
 
   if (tS < R.blockBothUntil) {
-    DBG("[lane %d] S during 3s block ignored @%lu (until %lu)\n", lane, tS, R.blockBothUntil);
+    DBG("[lane %d] S during 2.5s block ignored @%lu (until %lu)\n", lane, tS, R.blockBothUntil);
     return;
   }
 
@@ -301,7 +301,7 @@ void timing_end() {
 static void process_lane_inputs(LaneId lane, int sLevel, int pLevel, unsigned long now) {
   LaneRuntime& R = laneRt(lane);
 
-  // The 3-second blind window must be a TRUE blind window. Raw beam activity
+  // The 2.5-second blind window must be a TRUE blind window. Raw beam activity
   // during it is intentionally discarded and must not start a debounce timer
   // that could suppress the first legitimate edge after the window expires.
   if (now < R.blockBothUntil) {
@@ -312,7 +312,7 @@ static void process_lane_inputs(LaneId lane, int sLevel, int pLevel, unsigned lo
 
   // These values are user-configurable from Settings. A value of 0 disables
   // debounce. They only suppress repeated edges on the SAME beam after the
-  // 3-second race lockout has expired.
+  // 2.5-second race lockout has expired.
   const uint16_t dbS = settings.debounceStart;
   const uint16_t dbP = settings.debounceEarly;
 
