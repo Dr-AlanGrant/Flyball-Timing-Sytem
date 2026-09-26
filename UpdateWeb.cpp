@@ -28,7 +28,6 @@ bool allowedUiFile(const String& name) {
          name == "app.js" ||
          name == "app.css" ||
          name == "settings.js" ||
-         name == "debug.js" ||
          name == "update.js" ||
          name == "favicon.ico";
 }
