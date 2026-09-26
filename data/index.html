@@ -14,7 +14,6 @@
         <button class="tab-btn" data-tab="live">Live</button>
         <button class="tab-btn" data-tab="previous">Previous Races</button>
         <button class="tab-btn" data-tab="settings">Settings</button>
-        <button class="tab-btn" data-tab="debug">Debug</button>
       </nav>
       <button id="btnTheme" class="theme-toggle" type="button" aria-label="Switch color theme">Light Mode</button>
     </div>
@@ -34,7 +33,7 @@
         <div class="pill"><span>State:</span> <span id="stateVal">—</span></div>
         <div class="pill"><span>Left aligned:</span> <span id="leftAligned">—</span></div>
         <div class="pill"><span>Right aligned:</span> <span id="rightAligned">—</span></div>
-        <div class="pill"><span>Hint:</span> <span>open <code>flyball.local</code></span></div>
+        <div class="pill"><span>Local UI:</span> <span><code>192.168.4.1</code> on FlyballAP1</span></div>
         <div class="pill"><span>Winner:</span> <span id="winnerVal">—</span></div>
       </div>
 
@@ -182,7 +181,7 @@
           <div id="wifiList"></div>
           <div class="controls">
             <button id="btnAddWifi" type="button" class="btn">Add Wi-Fi</button>
-            <small class="muted">Device also answers at <code>flyball.local</code> on most phones/laptops.</small>
+            <small class="muted">Direct AP access stays at <code>192.168.4.1</code>.</small>
           </div>
         </fieldset>
 
@@ -268,81 +267,11 @@
       </form>
     </section>
 
-    <!-- DEBUG -->
-    <section id="tab-debug" class="tab">
-      <div class="lanes">
-        <div class="lane">
-          <h2>Signals / State</h2>
-          <table class="times">
-            <tbody id="dbgState">
-              <tr><th>Race state</th><td id="dbgStateVal">—</td></tr>
-              <tr><th>Left next idx</th><td id="dbgLnext">—</td></tr>
-              <tr><th>Right next idx</th><td id="dbgRnext">—</td></tr>
-              <tr><th>Left finished</th><td id="dbgLfin">—</td></tr>
-              <tr><th>Right finished</th><td id="dbgRfin">—</td></tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="lane">
-          <h2>Beam / Buttons (raw)</h2>
-          <table class="times">
-            <tbody id="dbgPins">
-              <tr><th>Left S</th><td id="dbgLs">—</td></tr>
-              <tr><th>Left P</th><td id="dbgLr">—</td></tr>
-              <tr><th>Right S</th><td id="dbgRs">—</td></tr>
-              <tr><th>Right P</th><td id="dbgRr">—</td></tr>
-              <tr><th>Start btn</th><td id="dbgBtnS">—</td></tr>
-              <tr><th>Reset btn</th><td id="dbgBtnR">—</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="lane">
-        <h2>System Resources</h2>
-        <table class="times">
-          <tbody>
-            <tr><th>Chip</th><td id="sysChip">—</td></tr>
-            <tr><th>CPU cores</th><td id="sysCores">—</td></tr>
-            <tr><th>CPU clock</th><td id="sysCpuMHz">—</td></tr>
-            <tr><th>Timing task core</th><td id="sysTimingCore">—</td></tr>
-            <tr><th>Web/OTA task core</th><td id="sysWebCore">—</td></tr>
-            <tr><th>Timing task load</th><td id="sysTimingLoad">—</td></tr>
-            <tr><th>Web task load</th><td id="sysWebLoad">—</td></tr>
-            <tr><th>Free heap</th><td id="sysFreeHeap">—</td></tr>
-            <tr><th>Lowest free heap</th><td id="sysMinHeap">—</td></tr>
-            <tr><th>Timing stack remaining</th><td id="sysTimingStack">—</td></tr>
-            <tr><th>Web stack remaining</th><td id="sysWebStack">—</td></tr>
-            <tr><th>Uptime</th><td id="sysUptime">—</td></tr>
-          </tbody>
-        </table>
-        <small class="muted">Task load measures our timing and web loops, not every ESP32 background task. It is intentionally lightweight.</small>
-      </div>
-
-      <div class="lane">
-        <h2>Quick Links (v1)</h2>
-        <div class="links">
-          <a class="btn btn--ghost" href="/v1/data" target="_blank">/v1/data</a>
-          <a class="btn btn--ghost" href="/v1/system" target="_blank">/v1/system</a>
-          <a class="btn btn--ghost" href="/v1/debug/pins" target="_blank">/v1/debug/pins</a>
-          <a class="btn btn--ghost" href="/v1/races?limit=10" target="_blank">/v1/races?limit=10</a>
-          <a class="btn btn--ghost" href="/v1/races?index=0" target="_blank">/v1/races?index=0</a>
-          <a class="btn btn--ghost" href="/v1/wifi" target="_blank">/v1/wifi</a>
-          <a class="btn btn--ghost" href="/v1/api/status" target="_blank">/v1/api/status</a>
-          <a class="btn btn--ghost" href="/v1/api/pending" target="_blank">/v1/api/pending</a>
-          <a class="btn btn--ghost" href="/v1/wifi/scan" target="_blank">/v1/wifi/scan</a>
-          <a class="btn btn--ghost" href="/" target="_blank">/ (static)</a>
-        </div>
-        <small class="muted">Tip: open links in new tabs to keep the UI live.</small>
-      </div>
-    </section>
   </main>
 
   <div id="toast" class="toast hidden"></div>
   <script src="/app.js"></script>
   <script src="/settings.js"></script>
-  <script src="/debug.js"></script>
   <script src="/update.js"></script>
 </body>
 </html>
