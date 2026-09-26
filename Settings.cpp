@@ -22,7 +22,7 @@ static inline String deviceId12() {
 
 // ---- defaults ----
 static void load_defaults() {
-  settings.version       = "1.6.5-test5";
+  settings.version       = "1.6.5-test6";
   settings.deviceId      = deviceId12();
   settings.deviceName    = "Flyball Timer";
 
@@ -55,6 +55,7 @@ static void load_defaults() {
   settings.apiUnitNumber    = 1;
   settings.apiEventId       = "";
   settings.apiUrl           = "https://flyball-timing-api.flyball-timing-api.workers.dev/api/data";
+  settings.apiKey           = "";
   settings.apiUploadEnabled = false;
   settings.apiRunCounter    = 0;
 
@@ -65,7 +66,7 @@ static void load_defaults() {
 static inline int clampi(int v, int lo, int hi){ if (v < lo) return lo; if (v > hi) return hi; return v; }
 
 // ---- JSON helpers ----
-String settings_as_json() {
+static String settings_json(bool includeSecrets) {
   StaticJsonDocument<4096> doc;
   doc["version"]         = settings.version;
   doc["deviceId"]        = settings.deviceId;
@@ -86,6 +87,8 @@ String settings_as_json() {
   doc["apiUnitNumber"]    = settings.apiUnitNumber;
   doc["apiEventId"]       = settings.apiEventId;
   doc["apiUrl"]           = settings.apiUrl;
+  doc["apiKeyConfigured"] = settings.apiKey.length() > 0;
+  if (includeSecrets) doc["apiKey"] = settings.apiKey;
   doc["apiUploadEnabled"] = settings.apiUploadEnabled;
   doc["apiRunCounter"]    = settings.apiRunCounter;
 
@@ -107,6 +110,10 @@ String settings_as_json() {
 
   String out; serializeJson(doc, out);
   return out;
+}
+
+String settings_as_json() {
+  return settings_json(false);
 }
 
 static void wifi_list_clear() {
@@ -153,6 +160,11 @@ bool settings_from_json(const String& s) {
   if (doc.containsKey("apiUnitNumber"))    settings.apiUnitNumber    = clampi(doc["apiUnitNumber"].as<int>(), 1, 99);
   if (doc.containsKey("apiEventId"))       settings.apiEventId       = (const char*)doc["apiEventId"];
   if (doc.containsKey("apiUrl"))           settings.apiUrl           = (const char*)doc["apiUrl"];
+  if (doc.containsKey("apiKey")) {
+    String key = (const char*)doc["apiKey"];
+    key.trim();
+    if (key.length()) settings.apiKey = key;
+  }
   if (doc.containsKey("apiUploadEnabled")) settings.apiUploadEnabled = doc["apiUploadEnabled"].as<bool>();
   if (doc.containsKey("apiRunCounter"))    settings.apiRunCounter    = doc["apiRunCounter"].as<uint32_t>();
 
@@ -190,7 +202,7 @@ bool settings_save() {
   if (!LittleFS.begin()) return false;
   File f = LittleFS.open(kSettingsPath, "w");
   if (!f) return false;
-  f.print(settings_as_json());
+  f.print(settings_json(true));
   f.close();
   return true;
 }
