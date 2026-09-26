@@ -4,7 +4,6 @@
 #include "Timing.h"
 #include "ApiUpload.h"
 
-#include <ESPmDNS.h>
 #include <WiFi.h>          // ESP32
 #include <WebServer.h>     // ESP32 HTTP server
 #include <WebSocketsServer.h>
@@ -22,14 +21,12 @@ static const unsigned long END_LOCKOUT_MS = 5000;
 
 
 // ---- fwd decls for handlers/helpers ----
-static void handle_selftest();
 static bool wifi_connect_from_list(uint32_t perAttemptMs = 8000);
 static bool wifi_apply_from_settings();   // <== needed by /v1/wifi/apply
 
 // NEW: dogs/lineup + links helpers/handlers
 static bool readJsonFile(const char* path, DynamicJsonDocument& doc);
 static bool writeJsonFile(const char* path, const DynamicJsonDocument& doc);
-static void handle_links();   // /v1/links
 
 // ---- helpers ----
 static inline void addNoCacheHeaders() {
@@ -172,34 +169,6 @@ static void handle_root() {
   }
 }
 
-static void handle_fslist() {
-  addNoCacheHeaders(); addCORS();
-
-  StaticJsonDocument<4096> d;
-  JsonArray arr = d.createNestedArray("files");
-  size_t totalSize = 0;
-
-  if (LittleFS.begin()) {
-    File root = LittleFS.open("/");
-    if (root) {
-      File f = root.openNextFile();
-      while (f) {
-        JsonObject o = arr.createNestedObject();
-        o["name"] = f.name();
-        o["size"] = (uint32_t)f.size();
-        totalSize += (size_t)f.size();
-        f = root.openNextFile();
-      }
-    }
-  }
-
-  d["total"] = (uint32_t)totalSize;
-  d["count"] = (uint32_t)arr.size();
-
-  String out; serializeJson(d, out);
-  server.send(200, "application/json", out);
-}
-
 static void handle_file(const String& path, const char* mime) {
   if (!LittleFS.begin() || !LittleFS.exists(path)) { server.send(404, "text/plain", "Not found"); return; }
   File f = LittleFS.open(path, "r");
@@ -338,39 +307,7 @@ static void handle_api_ack() {
   server.send(ok ? 200 : 404, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
 }
 
-static void handle_debug_pins() {
-  StaticJsonDocument<256> d;
-  d["Ls"]  = digitalRead(START_LEFT_PIN);
-  d["Lr"]  = digitalRead(EARLY_LEFT_PIN);
-  d["Rs"]  = digitalRead(START_RIGHT_PIN);
-  d["Rr"]  = digitalRead(EARLY_RIGHT_PIN);
-  d["BtnS"] = digitalRead(BTN_START_STOP_PIN);
-  d["BtnR"] = digitalRead(BTN_RESET_PIN);
-  d["state"] = (int)race.state;
-  d["Lnext"] = race.lanes[LEFT_LANE].nextDogToStart;
-  d["Rnext"] = race.lanes[RIGHT_LANE].nextDogToStart;
-  d["Lfin"]  = race.lanes[LEFT_LANE].finishedCount;
-  d["Rfin"]  = race.lanes[RIGHT_LANE].finishedCount;
-  String out; serializeJson(d,out);
-  addNoCacheHeaders(); addCORS();
-  server.send(200,"application/json", out);
-}
-
 // ---- NEW: self-test endpoint ----
-static void handle_selftest() {
-  StaticJsonDocument<256> d;
-  d["state"]   = (int)race.state;   // 0=IDLE,1=COUNTDOWN,2=GREEN,3=RUNNING,4=ENDED
-  d["running"] = lights.running;
-  d["phase"]   = lights.phase;      // sequence phase
-  d["greenAt"] = lights.greenAt;
-  d["singleLaneTest"] = settings.singleLaneTest;
-  d["leftAligned"]  = lights_is_lane_aligned_left();
-  d["rightAligned"] = lights_is_lane_aligned_right();
-  addNoCacheHeaders(); addCORS();
-  String out; serializeJson(d, out);
-  server.send(200, "application/json", out);
-}
-
 // ---- NEW: dogs/lineup persistence ----
 static bool readJsonFile(const char* path, DynamicJsonDocument& doc) {
   if (!LittleFS.begin()) return false;
@@ -466,33 +403,7 @@ void api_post_lineup() {
 }
 
 // ---- NEW: quick-links for troubleshooting ----
-static void handle_links() {
-  addNoCacheHeaders(); addCORS();
-  StaticJsonDocument<2048> d;
-  JsonArray a = d.createNestedArray("links");
-  // core live + races
-  a.add("/v1/data");
-  a.add("/v1/races?limit=10");
-  a.add("/v1/races?index=0");
-  // wifi + settings
-  a.add("/v1/wifi");
-  a.add("/v1/wifi/scan");
-  a.add("/v1/wifi/apply");
-  a.add("/v1/settings");
-  a.add("/v1/api/status");
-  a.add("/v1/api/pending");
-  // debug
-  a.add("/v1/selftest");
-  a.add("/v1/debug/pins");
-  a.add("/v1/fs");
-  // dogs + lineup
-  a.add("/v1/dogs");
-  a.add("/v1/lineup?seq=<startedAt>");
-  String out; serializeJson(d, out);
-  server.send(200, "application/json", out);
-}
-
-// =================== Wi-Fi / mDNS ===================
+// =================== Wi-Fi ===================
 // Try to connect to any saved Wi-Fi network (two passes)
 static bool wifi_connect_from_list(uint32_t perAttemptMs) {
   if (settings.wifiCount == 0) return false;
@@ -568,14 +479,6 @@ void wifi_begin_ap_sta() {
   // Try saved Wi-Fi list (also migrates old 'uplink' that was loaded into list by settings_begin)
   bool staUp = wifi_connect_from_list(8000);
 
-  // mDNS on both AP and STA (same hostname)
-  if (MDNS.begin("flyball")) {
-    MDNS.addService("http", "tcp", 80);
-    Serial.println("[mDNS] flyball.local ready");
-  } else {
-    Serial.println("[mDNS] start FAILED");
-  }
-
   // Legacy single uplink (in case UI didn't migrate yet)
   if (!staUp && settings.uplink.ssid.length()) {
     Serial.printf("[WiFi] (legacy) Trying uplink '%s' ...\n", settings.uplink.ssid.c_str());
@@ -615,9 +518,6 @@ void webapi_begin() {
   server.on("/v1/api/pending", HTTP_GET, handle_api_pending);
   server.on("/v1/api/ack", HTTP_OPTIONS, [](){ addCORS(); server.send(204); });
   server.on("/v1/api/ack", HTTP_POST, handle_api_ack);
-  server.on("/v1/debug/pins", HTTP_GET, handle_debug_pins);
-  server.on("/v1/selftest", HTTP_GET, handle_selftest);
-  server.on("/v1/fs", HTTP_GET, handle_fslist);
 
   server.on("/v1/wifi/scan", HTTP_OPTIONS, [](){ addCORS(); server.send(204); });
   server.on("/v1/wifi/scan", HTTP_GET, handle_wifi_scan);
@@ -631,7 +531,6 @@ void webapi_begin() {
   server.on("/v1/lineup", HTTP_GET,  api_get_lineup);
   server.on("/v1/lineup", HTTP_POST, api_post_lineup);
 
-  server.on("/v1/links", HTTP_GET, handle_links);
 
   // Apply/reconnect to saved Wi-Fi list now
   server.on("/v1/wifi/apply", HTTP_OPTIONS, [](){ addCORS(); server.send(204); });
