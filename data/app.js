@@ -348,7 +348,6 @@
     if (app.lastState !== j.state && j.state === 4 /* ENDED */) {
       // The ESP32 has already queued the final result before broadcasting ENDED.
       // Tell settings.js to forward it to Cloudflare immediately.
-      window.dispatchEvent(new CustomEvent("flyball-race-ended"));
       const seqStart = j.startedAt || 0;
       await saveLineupForRace(seqStart);
     }
