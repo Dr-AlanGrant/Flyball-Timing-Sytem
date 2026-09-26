@@ -292,21 +292,6 @@ static void handle_reset() {
 // ---- Live data & debug ----
 static void handle_data()  { addNoCacheHeaders(); addCORS(); server.send(200,"application/json", live_json()); }
 static void handle_api_status() { addNoCacheHeaders(); addCORS(); server.send(200,"application/json", apiupload_status_json()); }
-static void handle_api_pending() { addNoCacheHeaders(); addCORS(); server.send(200,"application/json", apiupload_pending_json()); }
-static void handle_api_ack() {
-  addNoCacheHeaders(); addCORS();
-  if (server.method() == HTTP_OPTIONS) { server.send(204); return; }
-  if (!server.hasArg("plain")) { server.send(400, "application/json", "{\"ok\":false,\"error\":\"missing body\"}"); return; }
-
-  StaticJsonDocument<128> d;
-  DeserializationError e = deserializeJson(d, server.arg("plain"));
-  if (e || !d.containsKey("run")) { server.send(400, "application/json", "{\"ok\":false,\"error\":\"run required\"}"); return; }
-
-  const uint32_t run = d["run"].as<uint32_t>();
-  const bool ok = apiupload_ack(run);
-  server.send(ok ? 200 : 404, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
-}
-
 // ---- NEW: self-test endpoint ----
 // ---- NEW: dogs/lineup persistence ----
 static bool readJsonFile(const char* path, DynamicJsonDocument& doc) {
@@ -515,9 +500,6 @@ void webapi_begin() {
 
   server.on("/v1/data",  HTTP_GET, handle_data);
   server.on("/v1/api/status", HTTP_GET, handle_api_status);
-  server.on("/v1/api/pending", HTTP_GET, handle_api_pending);
-  server.on("/v1/api/ack", HTTP_OPTIONS, [](){ addCORS(); server.send(204); });
-  server.on("/v1/api/ack", HTTP_POST, handle_api_ack);
 
   server.on("/v1/wifi/scan", HTTP_OPTIONS, [](){ addCORS(); server.send(204); });
   server.on("/v1/wifi/scan", HTTP_GET, handle_wifi_scan);
