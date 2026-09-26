@@ -1,6 +1,6 @@
-// Settings-page controller plus browser-side Cloudflare result forwarding.
-// The ESP32 only queues final race JSON in LittleFS. This page performs HTTPS
-// uploads and ACKs a queued race only after Cloudflare returns success.
+// Settings-page controller.
+ // Final race results are queued and uploaded directly by the ESP32.
+ // A legacy browser-stored API key is shown once so it can be migrated to the tree.
 (() => {
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
@@ -70,7 +70,12 @@
 
       setText("#apiEventId", j.apiEventId || "");
       setText("#apiUrl", j.apiUrl || "");
-      setText("#apiKey", localStorage.getItem(API_KEY_STORAGE) || "");
+      const legacyKey = localStorage.getItem(API_KEY_STORAGE) || "";
+      setText("#apiKey", legacyKey);
+      const apiKeyInput = $("#apiKey");
+      if (apiKeyInput && j.apiKeyConfigured && !legacyKey) {
+        apiKeyInput.placeholder = "Stored on light tree";
+      }
 
       const apiEnabled = $("#apiUploadEnabled");
       if (apiEnabled) apiEnabled.checked = !!j.apiUploadEnabled;
@@ -247,7 +252,8 @@
   async function saveSettings() {
     const settings = readDeviceSettings();
     const wifi = readWifi();
-    const browserApiKey = $("#apiKey")?.value || "";
+    const browserApiKey = ($("#apiKey")?.value || "").trim();
+    if (browserApiKey) settings.apiKey = browserApiKey;
 
     try {
       const rs = await fetch("/v1/settings", {
@@ -261,8 +267,7 @@
         return;
       }
 
-      if (browserApiKey) localStorage.setItem(API_KEY_STORAGE, browserApiKey);
-      else localStorage.removeItem(API_KEY_STORAGE);
+      if (browserApiKey) localStorage.removeItem(API_KEY_STORAGE);
       cacheApiConfig(settings);
 
       if (loadedWifiKey == null) await loadWifiBaseline();
@@ -284,7 +289,6 @@
 
       toast("Saved");
       await loadApiStatus();
-      drainApiQueue();
     } catch (_) {
       toast("Save failed");
     }
@@ -300,22 +304,7 @@
     saveSettings();
   });
 
-  // Load API configuration even if the user never opens Settings. As long as
-  // this timer page stays open, queued results will be forwarded automatically.
-  fetchDeviceSettings().then(() => {
-    loadApiStatus();
-    drainApiQueue();
-  }).catch(() => {});
-
-  // Normal path: upload immediately when app.js sees the race transition to ENDED.
-  // Keep the 5-second interval below only as an offline/reconnect safety net.
-  window.addEventListener("flyball-race-ended", () => {
-    drainApiQueue();
-    setTimeout(drainApiQueue, 250);
-  });
-
-  setInterval(() => {
-    drainApiQueue();
-    loadApiStatus();
-  }, 5000);
+  // Status polling only. Uploading is owned by the light tree itself.
+  fetchDeviceSettings().then(loadApiStatus).catch(() => {});
+  setInterval(loadApiStatus, 5000);
 })();
