@@ -22,7 +22,7 @@ static inline String deviceId12() {
 
 // ---- defaults ----
 static void load_defaults() {
-  settings.version       = "1.6.5-test4";
+  settings.version       = "1.6.5-test5";
   settings.deviceId      = deviceId12();
   settings.deviceName    = "Flyball Timer";
 
