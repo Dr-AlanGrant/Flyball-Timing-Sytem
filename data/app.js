@@ -265,6 +265,8 @@
 
     if (liveFaultEl){
       const lf = !!lane?.liveFault;
+      const dog = Number(lane?.liveFaultDog) || 0;
+      liveFaultEl.textContent = lf ? (dog ? `Live Fault — D${dog}` : "Live Fault") : "Live Fault";
       liveFaultEl.classList.toggle("hidden", !lf);
     }
 
