@@ -15,6 +15,7 @@ WebSocketsServer ws(81);
 
 static bool wsAnyClients = false;
 static volatile bool wsPushRequested = false;
+static volatile uint32_t liveRevision = 0;
 static unsigned long lastPushMs = 0;
 static const unsigned long PUSH_INTERVAL_MS = 250;   // WS broadcast cadence
 static const unsigned long END_LOCKOUT_MS = 5000;
@@ -49,6 +50,7 @@ static void build_live_json(JsonDocument& doc) {
   doc["startedAt"]  = race.startedAt;
   doc["greenAt"]    = race.greenAt;
   doc["nowMs"]      = (uint32_t)millis();
+  doc["liveSeq"]     = __atomic_load_n(&liveRevision, __ATOMIC_RELAXED);
 
   const bool leftAligned  = lights_is_lane_aligned_left();
   const bool rightAligned = lights_is_lane_aligned_right();
@@ -638,7 +640,9 @@ void webapi_tick() {
 }
 
 void ws_broadcast_live() {
-  // This function is called from both cores. Do not touch WebSocketsServer here;
-  // simply request that the networking task send a fresh snapshot.
+  // This function is called from both cores. Do not touch WebSocketsServer here.
+  // Increment a revision so the tablet can detect missed/stalled live updates,
+  // then ask the networking task to send a fresh full-state snapshot.
+  __atomic_add_fetch(&liveRevision, 1U, __ATOMIC_RELAXED);
   wsPushRequested = true;
 }
