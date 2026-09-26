@@ -157,7 +157,7 @@
       payload.unit = Number(payload.unit) || apiConfig.unit;
       delete payload._queuedAtMs;
 
-      const deviceHeader = "timingbox" + payload.unit;
+      const deviceHeader = "Light Tree Pero";
 
       const cloud = await fetch(apiConfig.url, {
         method: "POST",
@@ -306,6 +306,13 @@
     loadApiStatus();
     drainApiQueue();
   }).catch(() => {});
+
+  // Normal path: upload immediately when app.js sees the race transition to ENDED.
+  // Keep the 5-second interval below only as an offline/reconnect safety net.
+  window.addEventListener("flyball-race-ended", () => {
+    drainApiQueue();
+    setTimeout(drainApiQueue, 250);
+  });
 
   setInterval(() => {
     drainApiQueue();
