@@ -51,6 +51,7 @@ struct Settings {
   String   apiKey;
   bool     apiUploadEnabled = false;
   uint32_t apiRunCounter = 0;
+  uint32_t apiLastCommandId = 0;  // persisted duplicate protection for remote control
 
   // Testing flags
   bool singleLaneTest = false;
