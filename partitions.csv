@@ -1,3 +1,8 @@
+# Flyball Timing System custom 4 MB partition table
+# Two 1.5 MB OTA application slots. Keep this file in the same sketch folder
+# as Flyballtimer1_6_5.ino so Arduino-ESP32 uses it instead of the default
+# ~1.25 MB application partition.
+#
 # Name,   Type, SubType, Offset,  Size, Flags
 nvs,      data, nvs,     0x9000,  0x5000,
 otadata,  data, ota,     0xe000,  0x2000,
