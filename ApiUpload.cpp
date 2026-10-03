@@ -181,6 +181,7 @@ static bool remotePoll() {
   doc["fw"] = settings.version;
   doc["state"] = (int)race.state;
   doc["winner"] = (int)race.winner;
+  doc["singleLaneTest"] = settings.singleLaneTest;
   doc["rssi"] = (int)WiFi.RSSI();
   doc["ssid"] = WiFi.SSID();
 
