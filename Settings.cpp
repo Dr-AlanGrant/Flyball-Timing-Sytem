@@ -22,7 +22,7 @@ static inline String deviceId12() {
 
 // ---- defaults ----
 static void load_defaults() {
-  settings.version       = "1.6.5-test10";
+  settings.version       = "1.6.6-test1";
   settings.deviceId      = deviceId12();
   settings.deviceName    = "Flyball Timer";
 
@@ -58,6 +58,7 @@ static void load_defaults() {
   settings.apiKey           = "";
   settings.apiUploadEnabled = false;
   settings.apiRunCounter    = 0;
+  settings.apiLastCommandId = 0;
 
   // Testing
   settings.singleLaneTest = false;
@@ -91,6 +92,7 @@ static String settings_json(bool includeSecrets) {
   if (includeSecrets) doc["apiKey"] = settings.apiKey;
   doc["apiUploadEnabled"] = settings.apiUploadEnabled;
   doc["apiRunCounter"]    = settings.apiRunCounter;
+  doc["apiLastCommandId"] = settings.apiLastCommandId;
 
   // Saved Wi-Fi array
   JsonArray W = doc.createNestedArray("wifi");
@@ -167,6 +169,7 @@ bool settings_from_json(const String& s) {
   }
   if (doc.containsKey("apiUploadEnabled")) settings.apiUploadEnabled = doc["apiUploadEnabled"].as<bool>();
   if (doc.containsKey("apiRunCounter"))    settings.apiRunCounter    = doc["apiRunCounter"].as<uint32_t>();
+  if (doc.containsKey("apiLastCommandId")) settings.apiLastCommandId = doc["apiLastCommandId"].as<uint32_t>();
 
   // New: wifi array
   if (doc.containsKey("wifi")) {
