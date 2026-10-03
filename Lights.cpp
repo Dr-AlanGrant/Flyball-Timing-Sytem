@@ -129,15 +129,24 @@ static inline void show_yellow1() { fillPanel(P_Y1_F,  COL_YELL);   fillPanel(P_
 static inline void show_yellow2() { fillPanel(P_Y2_F,  COL_YELL);   fillPanel(P_Y2_B,  COL_YELL); }
 static inline void show_green()   { fillPanel(P_GRN_F, COL_GREEN);  fillPanel(P_GRN_B, COL_GREEN); }
 
-// ===== “Ready” strip on the GREEN front panel (bottom row y=4) =====
+// ===== “Ready” strip on both GREEN panels (bottom row y=4) =====
 static void draw_ready_strip(bool leftOK, bool idleOK, bool rightOK) {
   for (uint8_t x=0;x<PANEL_W;++x) {
     setPanelPixel(P_GRN_F, x, 4, COL_OFF);
     setPanelPixel(P_GRN_B, x, 4, COL_OFF);
   }
+
+  // Front panel
   if (leftOK)  setPanelPixel(P_GRN_F, 0, 4, COL_GREEN);
   if (idleOK)  setPanelPixel(P_GRN_F, 2, 4, COL_GREEN);
   if (rightOK) setPanelPixel(P_GRN_F, 4, 4, COL_GREEN);
+
+  // Rear panel. Keep the same logical orientation for the first hardware test.
+  // If the rear panel is physically upside down, only this rear mapping needs
+  // to be adjusted; timing and front-panel behavior remain unchanged.
+  if (leftOK)  setPanelPixel(P_GRN_B, 0, 4, COL_GREEN);
+  if (idleOK)  setPanelPixel(P_GRN_B, 2, 4, COL_GREEN);
+  if (rightOK) setPanelPixel(P_GRN_B, 4, 4, COL_GREEN);
 }
 
 // ===== Fault indicator primitives =====
@@ -147,12 +156,16 @@ static void draw_ready_strip(bool leftOK, bool idleOK, bool rightOK) {
     for (uint16_t i=0;i<FAULT_LEDS_PER_SIDE;++i) leds[base+i] = c;
   }
 #else
-  // No extra LEDs. Use GREEN front panel columns:
+  // No extra LEDs. Use matching columns on both GREEN panels:
   // lane 0 (LEFT)  -> x = 0 (5 pixels high)
   // lane 1 (RIGHT) -> x = 4
+  // Rear panel currently uses the same logical orientation as the front.
   static inline void fillFaultIndicator(uint8_t lane, const CRGB& c) {
     const uint8_t x = (lane == 0) ? 0 : (PANEL_W - 1);
-    for (uint8_t y=0;y<PANEL_H;++y) setPanelPixel(P_GRN_F, x, y, c);
+    for (uint8_t y=0;y<PANEL_H;++y) {
+      setPanelPixel(P_GRN_F, x, y, c);
+      setPanelPixel(P_GRN_B, x, y, c);
+    }
   }
 #endif
 
