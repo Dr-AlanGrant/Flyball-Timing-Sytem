@@ -10,7 +10,7 @@ INSTALL:
 4. Open /control on the Worker URL.
 
 Assumptions matching the current timing Worker:
-- D1 binding name: timingdata
+- D1 binding name: TimingData
 - secret name: API_KEY
 - Hono app variable: app
 */
@@ -57,7 +57,7 @@ app.post("/api/device/poll", async (c) => {
   // on later polls, making lost responses harmless.
   const ackId = remoteInt(body.ackCommandId, 0);
   if (ackId > 0) {
-    await c.env.timingdata.prepare(
+    await c.env.TimingData.prepare(
       `UPDATE device_commands
        SET ack_at = COALESCE(ack_at, CURRENT_TIMESTAMP),
            result = ?
@@ -69,7 +69,7 @@ app.post("/api/device/poll", async (c) => {
   const left = lanes.left || {};
   const right = lanes.right || {};
 
-  await c.env.timingdata.prepare(
+  await c.env.TimingData.prepare(
     `INSERT INTO device_live
       (device_id, unit, device_name, event_id, fw, state,
        left_ready, right_ready, winner, rssi, pending, payload, last_seen)
@@ -104,7 +104,7 @@ app.post("/api/device/poll", async (c) => {
 
   // Keep returning the oldest unacknowledged command until the ESP acks it.
   // Duplicate execution is also prevented on-device with a persisted command ID.
-  const row = await c.env.timingdata.prepare(
+  const row = await c.env.TimingData.prepare(
     `SELECT id, command
      FROM device_commands
      WHERE device_id = ? AND ack_at IS NULL
@@ -117,7 +117,7 @@ app.post("/api/device/poll", async (c) => {
     headers["X-Command-Id"] = String(row.id);
     headers["X-Command"] = String(row.command);
 
-    await c.env.timingdata.prepare(
+    await c.env.TimingData.prepare(
       `UPDATE device_commands
        SET delivered_at = COALESCE(delivered_at, CURRENT_TIMESTAMP)
        WHERE id = ?`
@@ -147,7 +147,7 @@ app.post("/api/device/command", async (c) => {
     return remoteJson({ ok: false, error: "command must be start, end, or reset" }, 400);
   }
 
-  const pending = await c.env.timingdata.prepare(
+  const pending = await c.env.TimingData.prepare(
     `SELECT id, command
      FROM device_commands
      WHERE device_id = ? AND ack_at IS NULL
@@ -163,7 +163,7 @@ app.post("/api/device/command", async (c) => {
     }, 409);
   }
 
-  const result = await c.env.timingdata.prepare(
+  const result = await c.env.TimingData.prepare(
     `INSERT INTO device_commands (device_id, command)
      VALUES (?, ?)`
   ).bind(deviceId, command).run();
@@ -180,7 +180,7 @@ app.get("/api/device/live", async (c) => {
   const requested = String(c.req.query("deviceId") || "").trim();
 
   if (requested) {
-    const row = await c.env.timingdata.prepare(
+    const row = await c.env.TimingData.prepare(
       `SELECT device_id, unit, device_name, event_id, fw, state,
               left_ready, right_ready, winner, rssi, pending,
               payload, last_seen
@@ -210,7 +210,7 @@ app.get("/api/device/live", async (c) => {
     });
   }
 
-  const rows = await c.env.timingdata.prepare(
+  const rows = await c.env.TimingData.prepare(
     `SELECT device_id, unit, device_name, fw, state,
             left_ready, right_ready, winner, rssi, pending, last_seen
      FROM device_live
