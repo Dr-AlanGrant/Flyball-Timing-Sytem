@@ -384,7 +384,8 @@ async function loadLive(){
   document.getElementById("network").textContent=
     "Wi-Fi: "+(p.ssid||"—")+" · RSSI "+(d.rssi??"—")+" dBm · Pending uploads "+(d.pending??"—")+" · FW "+(d.fw||"—");
 
-  document.getElementById("start").disabled=!online||d.state!==0||(!d.leftReady||!d.rightReady);
+  const readyForStart=p.singleLaneTest?!!d.leftReady:(!!d.leftReady&&!!d.rightReady);
+  document.getElementById("start").disabled=!online||d.state!==0||!readyForStart;
   document.getElementById("end").disabled=!online||![1,2,3].includes(Number(d.state));
   document.getElementById("reset").disabled=!online||Number(d.state)!==4;
 }
