@@ -211,12 +211,31 @@ static void handle_wifi_scan() {
   addNoCacheHeaders(); addCORS();
   if (server.method() == HTTP_OPTIONS) { server.send(204); return; }
 
-  int n = WiFi.scanComplete();
-  if (n == WIFI_SCAN_FAILED || n == -2) {
-    // no scan in progress; kick one off (blocking for simplicity)
-    WiFi.scanDelete();
-    n = WiFi.scanNetworks(/*async=*/false, /*hidden=*/true);
+  // If STA is disconnected but still trying to associate with a saved network,
+  // ESP32 scans can fail immediately with WIFI_SCAN_FAILED. Cancel only the STA
+  // attempt here; keep the light tree's SoftAP running.
+  if (WiFi.status() != WL_CONNECTED) {
+    WiFi.disconnect(/*wifioff=*/false, /*eraseap=*/false);
+    delay(150);
   }
+
+  WiFi.scanDelete();
+  int n = WiFi.scanNetworks(/*async=*/false, /*hidden=*/true);
+
+  if (n < 0) {
+    Serial.printf("[WiFi] Scan failed: %d status=%d\n", n, (int)WiFi.status());
+    WiFi.scanDelete();
+
+    // Preserve the existing API shape so the current LittleFS UI still works.
+    StaticJsonDocument<32> emptyDoc;
+    emptyDoc.to<JsonArray>();
+    String out; serializeJson(emptyDoc, out);
+    server.send(200, "application/json", out);
+    return;
+  }
+
+  Serial.printf("[WiFi] Scan complete: %d network(s)\n", n);
+
   StaticJsonDocument<2048> d;
   JsonArray arr = d.to<JsonArray>();
   for (int i = 0; i < n; ++i) {
@@ -411,6 +430,11 @@ static bool wifi_connect_from_list(uint32_t perAttemptMs) {
       const String& pass = settings.wifi[i].pass;
       if (!ssid.length()) continue;
 
+      // Make sure a previous timed-out attempt is fully cancelled before
+      // starting the next one. This does NOT stop the SoftAP.
+      WiFi.disconnect(/*wifioff=*/false, /*eraseap=*/false);
+      delay(100);
+
       Serial.printf("[WiFi] Trying %s (pass %d)\n", ssid.c_str(), pass+1);
       WiFi.begin(ssid.c_str(), pass.c_str());
 
@@ -424,7 +448,10 @@ static bool wifi_connect_from_list(uint32_t perAttemptMs) {
         }
         delay(100);
       }
-      Serial.printf("[WiFi] Timeout on %s\n", ssid.c_str());
+
+      Serial.printf("[WiFi] Timeout on %s; cancelling STA attempt\n", ssid.c_str());
+      WiFi.disconnect(/*wifioff=*/false, /*eraseap=*/false);
+      delay(100);
     }
   }
   return false;
@@ -449,7 +476,15 @@ static bool wifi_apply_from_settings() {
       }
       delay(100);
     }
-    Serial.println("[WiFi] Legacy uplink timeout.");
+    Serial.println("[WiFi] Legacy uplink timeout; cancelling STA attempt.");
+    WiFi.disconnect(/*wifioff=*/false, /*eraseap=*/false);
+    delay(100);
+  }
+
+  // Leave STA idle after all attempts fail. This prevents a stale association
+  // attempt from blocking later manual Wi-Fi scans.
+  if (WiFi.status() != WL_CONNECTED) {
+    WiFi.disconnect(/*wifioff=*/false, /*eraseap=*/false);
   }
   return false;
 }
@@ -473,14 +508,10 @@ void wifi_begin_ap_sta() {
     Serial.printf("[WiFi] AP started: SSID='%s' PASS='%s' IP=%s\n", apName.c_str(), masked.c_str(), WiFi.softAPIP().toString().c_str());
   }
 
-  // Try saved Wi-Fi list (also migrates old 'uplink' that was loaded into list by settings_begin)
-  bool staUp = wifi_connect_from_list(8000);
-
-  // Legacy single uplink (in case UI didn't migrate yet)
-  if (!staUp && settings.uplink.ssid.length()) {
-    Serial.printf("[WiFi] (legacy) Trying uplink '%s' ...\n", settings.uplink.ssid.c_str());
-    WiFi.begin(settings.uplink.ssid.c_str(), settings.uplink.pass.c_str());
-  }
+  // Try the saved Wi-Fi list and legacy fallback. The helper always leaves
+  // STA either connected or fully idle; it never leaves a timed-out attempt
+  // running in the background.
+  (void)wifi_apply_from_settings();
 }
 
 // =================== Server bootstrap ===================
@@ -559,8 +590,9 @@ void webapi_begin() {
     if (!settings_from_json(body)) { server.send(400,"application/json","{\"ok\":false}"); return; }
     settings_save();
 
-    // Try reconnect with new list
-    WiFi.disconnect(true);
+    // Try reconnect with new list. Disconnect STA only; keep the tree's
+    // SoftAP alive so the setup UI does not disappear during the reconnect.
+    WiFi.disconnect(/*wifioff=*/false, /*eraseap=*/false);
     delay(100);
     (void)wifi_apply_from_settings();
 
