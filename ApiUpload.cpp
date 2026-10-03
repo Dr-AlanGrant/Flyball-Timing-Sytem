@@ -1,6 +1,8 @@
 #include "ApiUpload.h"
 #include "Settings.h"
 #include "Timing.h"
+#include "Lights.h"
+#include "WebApi.h"
 
 #include <ArduinoJson.h>
 #include <LittleFS.h>
@@ -11,11 +13,17 @@
 
 static SemaphoreHandle_t gApiMutex = nullptr;
 static String gLastResult = "not started";
+static String gRemoteLastResult = "not started";
+static String gLastCommandResult = "none";
 static volatile uint32_t gNextAttemptMs = 0;
+static volatile uint32_t gNextRemotePollMs = 0;
 
 static const uint32_t RETRY_MS = 15000;
 static const uint32_t NEXT_ITEM_MS = 250;
 static const uint32_t AFTER_RACE_DELAY_MS = 750;
+static const uint32_t REMOTE_POLL_OK_MS = 2000;
+static const uint32_t REMOTE_POLL_FAIL_MS = 10000;
+static const char* REMOTE_POLL_PATH = "/api/device/poll";
 static const char* DEVICE_HEADER = "Light Tree Pero";
 
 static bool lockApi(uint32_t ms = 250) {
@@ -104,9 +112,180 @@ static void addLane(JsonObject out, LaneId id) {
   out["reset"] = false;
 }
 
+static bool laneHasFault(LaneId id) {
+  const LaneData& L = race.lanes[id];
+  for (uint8_t i = 0; i < L.nextDogToStart; ++i) {
+    if (L.dogFaults[i]) return true;
+  }
+  return false;
+}
+
+static void addLiveLane(JsonObject out, LaneId id, bool ready) {
+  const LaneData& L = race.lanes[id];
+  out["ready"] = ready;
+  out["count"] = L.finishedCount;
+  out["fault"] = laneHasFault(id);
+
+  if (L.nextDogToStart > 0) out["start"] = L.startTimeSec;
+  else out["start"] = nullptr;
+
+  if (L.finishedCount > 0) out["total"] = get_total_time(id);
+  else out["total"] = nullptr;
+}
+
+static String executeRemoteCommand(const String& command) {
+  if (command == "start") {
+    if (race.state != RS_IDLE) return "rejected:not_idle";
+    if (!(settings.singleLaneTest || lights_is_fully_aligned())) return "rejected:not_ready";
+
+    // Same order used by the local web/button controls.
+    lights_start_sequence();
+    timing_start();
+    ws_broadcast_live();
+    return "accepted";
+  }
+
+  if (command == "end") {
+    if (race.state == RS_IDLE || race.state == RS_ENDED) return "rejected:not_running";
+
+    timing_end();
+    if (race.state != RS_ENDED) return "rejected:end_lockout";
+    return "accepted";
+  }
+
+  if (command == "reset") {
+    if (race.state != RS_ENDED) return "rejected:not_ended";
+
+    timing_reset_current();
+    lights_stop();
+    ws_broadcast_live();
+    return "accepted";
+  }
+
+  return "rejected:unknown_command";
+}
+
+static bool remotePoll() {
+  String host;
+  String ignoredPath;
+  if (!parseHttpsUrl(settings.apiUrl, host, ignoredPath)) {
+    gRemoteLastResult = "bad API URL";
+    return false;
+  }
+
+  DynamicJsonDocument doc(1536);
+  doc["unit"] = settings.apiUnitNumber;
+  doc["deviceId"] = settings.deviceId;
+  doc["deviceName"] = settings.deviceName;
+  doc["eventId"] = settings.apiEventId;
+  doc["fw"] = settings.version;
+  doc["state"] = (int)race.state;
+  doc["winner"] = (int)race.winner;
+  doc["rssi"] = (int)WiFi.RSSI();
+  doc["ssid"] = WiFi.SSID();
+
+  const bool leftReady = lights_is_lane_aligned_left();
+  const bool rightReady = lights_is_lane_aligned_right();
+  JsonObject lanes = doc.createNestedObject("lanes");
+  addLiveLane(lanes.createNestedObject("left"), LEFT_LANE, leftReady);
+  addLiveLane(lanes.createNestedObject("right"), RIGHT_LANE, rightReady);
+
+  if (lockApi()) {
+    doc["pending"] = pendingCountLocked();
+    unlockApi();
+  } else {
+    doc["pending"] = nullptr;
+  }
+
+  if (settings.apiLastCommandId > 0) {
+    doc["ackCommandId"] = settings.apiLastCommandId;
+    doc["ackResult"] = gLastCommandResult;
+  }
+
+  String payload;
+  payload.reserve(768);
+  serializeJson(doc, payload);
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(4000);
+
+  if (!client.connect(host.c_str(), 443)) {
+    gRemoteLastResult = "connect failed";
+    return false;
+  }
+
+  client.print("POST ");
+  client.print(REMOTE_POLL_PATH);
+  client.print(" HTTP/1.1\r\nHost: ");
+  client.print(host);
+  client.print("\r\nContent-Type: application/json\r\nX-API-Key: ");
+  client.print(settings.apiKey);
+  client.print("\r\nX-Device-Id: ");
+  client.print(settings.deviceId);
+  client.print("\r\nConnection: close\r\nContent-Length: ");
+  client.print(payload.length());
+  client.print("\r\n\r\n");
+  client.print(payload);
+
+  const String statusLine = client.readStringUntil('\n');
+  const int firstSpace = statusLine.indexOf(' ');
+  const int code = (firstSpace >= 0) ? statusLine.substring(firstSpace + 1).toInt() : 0;
+
+  uint32_t commandId = 0;
+  String command;
+
+  // Commands are returned in headers so the ESP32 does not need another HTTP
+  // body parser or library just for remote control.
+  while (client.connected() || client.available()) {
+    String line = client.readStringUntil('\n');
+    line.trim();
+    if (!line.length()) break;
+
+    if (line.startsWith("X-Command-Id:")) {
+      String v = line.substring(13);
+      v.trim();
+      commandId = (uint32_t)v.toInt();
+    } else if (line.startsWith("X-Command:")) {
+      command = line.substring(10);
+      command.trim();
+      command.toLowerCase();
+    }
+  }
+  client.stop();
+
+  if (code < 200 || code >= 300) {
+    gRemoteLastResult = "HTTP " + String(code);
+    return false;
+  }
+
+  gRemoteLastResult = "online";
+
+  if (commandId > settings.apiLastCommandId && command.length()) {
+    gLastCommandResult = executeRemoteCommand(command);
+    settings.apiLastCommandId = commandId;
+
+    // Remote commands are rare; persisting this ID prevents a delivered command
+    // from being executed again after a reboot if its acknowledgement was lost.
+    if (!settings_save()) {
+      gRemoteLastResult = "online; command ID save failed";
+    }
+
+    Serial.printf("[Remote] command %lu '%s' -> %s\n",
+                  (unsigned long)commandId,
+                  command.c_str(),
+                  gLastCommandResult.c_str());
+  }
+
+  return true;
+}
+
 void apiupload_begin() {
   LittleFS.begin();
   if (!gApiMutex) gApiMutex = xSemaphoreCreateMutex();
+
+  gLastCommandResult = settings.apiLastCommandId ? "already_processed" : "none";
+  gRemoteLastResult = "ready";
 
   if (lockApi()) {
     const uint16_t n = pendingCountLocked();
@@ -170,10 +349,20 @@ void apiupload_tick() {
   if (!settings.apiKey.length()) return;
   if (WiFi.status() != WL_CONNECTED) return;
 
-  // Never start a TLS transaction while a race is actively timing.
+  const uint32_t now = millis();
+
+  // Remote control stays intentionally simple: one outbound HTTPS poll carries
+  // live state and can return at most one command. A failed network backs off
+  // to 10 seconds so bad venue Wi-Fi cannot thrash the ESP32.
+  if (!gNextRemotePollMs || (int32_t)(now - gNextRemotePollMs) >= 0) {
+    const bool ok = remotePoll();
+    gNextRemotePollMs = millis() + (ok ? REMOTE_POLL_OK_MS : REMOTE_POLL_FAIL_MS);
+  }
+
+  // Final-result uploads remain forbidden while timing is active. Remote polling
+  // above is low-priority Core-0 work and never performs timing calculations.
   if (race.state != RS_IDLE && race.state != RS_ENDED) return;
 
-  const uint32_t now = millis();
   if (gNextAttemptMs && (int32_t)(now - gNextAttemptMs) < 0) return;
   gNextAttemptMs = now + RETRY_MS;
 
@@ -267,6 +456,9 @@ String apiupload_status_json() {
   d["apiKeyConfigured"] = settings.apiKey.length() > 0;
   d["runCounter"] = settings.apiRunCounter;
   d["lastResult"] = gLastResult;
+  d["remote"] = gRemoteLastResult;
+  d["lastCommandId"] = settings.apiLastCommandId;
+  d["lastCommandResult"] = gLastCommandResult;
 
   if (lockApi()) {
     d["pending"] = pendingCountLocked();
