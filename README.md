@@ -32,6 +32,12 @@ ESP32-based flyball timing and light-tree controller.
 - `legacy-v1.3.5`: preserved copy of the original GitHub state.
 - Other older development/import branches are historical and should not be used for flashing.
 
+## Arduino build partition requirement
+
+This firmware uses the repository's `partitions.csv` custom 4 MB layout with two 1.5 MB OTA application slots. The file must remain in the same sketch folder as `Flyballtimer1_6_5.ino`.
+
+A correct compile should report a maximum application size of approximately **1,572,864 bytes**. If Arduino reports **1,310,720 bytes**, it is using the default partition layout instead of this repository's custom table.
+
 ## Before race use
 
 1. Compile and flash the sketch plus the LittleFS `data` folder.
