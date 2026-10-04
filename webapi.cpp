@@ -491,6 +491,9 @@ static bool wifi_apply_from_settings() {
 
 void wifi_begin_ap_sta() {
   WiFi.mode(WIFI_MODE_APSTA);
+  // Let the ESP32 recover ordinary STA drops automatically. This only
+  // applies to the uplink; the tree's SoftAP remains enabled.
+  WiFi.setAutoReconnect(true);
 
   // Optional: keep AP on a predictable subnet
   // IPAddress apIP(192,168,4,1), gw(192,168,4,1), mask(255,255,255,0);
