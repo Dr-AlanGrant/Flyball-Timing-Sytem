@@ -8,6 +8,7 @@
 #include <LittleFS.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <WebSocketsClient.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -32,11 +33,24 @@ static volatile uint32_t gStaDisconnectedSinceMs = 0;
 static volatile uint32_t gUplinkReconnects = 0;
 static volatile UBaseType_t gUploadStackHighWater = 0;
 
+// Primary cloud-control transport: one persistent outbound WSS connection.
+// The existing HTTPS poll remains as a fallback if the socket is unavailable.
+static WebSocketsClient gRemoteWs;
+static bool gRemoteWsStarted = false;
+static volatile bool gRemoteWsConnected = false;
+static volatile uint32_t gRemoteWsConnectedAtMs = 0;
+static volatile uint32_t gRemoteWsCommands = 0;
+static volatile uint32_t gNextRemoteStateMs = 0;
+static String gRemoteWsHeaders;
+
 static const uint32_t RETRY_MS = 15000;
 static const uint32_t NEXT_ITEM_MS = 250;
 static const uint32_t AFTER_RACE_DELAY_MS = 750;
 static const uint32_t REMOTE_POLL_OK_MS = 2000;
 static const uint32_t REMOTE_POLL_FAIL_MS = 10000;
+static const uint32_t REMOTE_SOCKET_RECONNECT_MS = 3000;
+static const uint32_t REMOTE_STATE_IDLE_MS = 2000;
+static const uint32_t REMOTE_STATE_ACTIVE_MS = 250;
 
 // WiFiClientSecure defaults to a very long TLS handshake timeout. Bound both
 // the TCP connect and TLS handshake so a bad socket cannot pin taskUpload for
@@ -50,6 +64,7 @@ static const uint32_t TLS_FAILURES_BEFORE_RECONNECT = 3;
 static const uint32_t STA_DISCONNECT_GRACE_MS = 5000;
 static const uint32_t STA_RECONNECT_RETRY_MS = 15000;
 static const char* REMOTE_POLL_PATH = "/api/device/poll";
+static const char* REMOTE_SOCKET_PATH = "/api/device/socket";
 static const char* DEVICE_HEADER = "Light Tree Pero";
 
 static bool lockApi(uint32_t ms = 250) {
@@ -194,8 +209,54 @@ static void addLiveLane(JsonObject out, LaneId id, bool ready) {
   if (L.nextDogToStart > 0) out["start"] = L.startTimeSec;
   else out["start"] = nullptr;
 
+  JsonArray times = out.createNestedArray("times");
+  for (uint8_t i = 0; i < L.finishedCount; ++i) {
+    times.add(L.dogTimes[i]);
+  }
+
+  JsonArray faults = out.createNestedArray("faults");
+  for (uint8_t i = 0; i < L.nextDogToStart; ++i) {
+    if (!L.dogFaults[i]) continue;
+    JsonObject fault = faults.createNestedObject();
+    fault["dog"] = i + 1;
+    fault["type"] = (i == 0) ? "early_start" : "early_pass";
+  }
+
   if (L.finishedCount > 0) out["total"] = get_total_time(id);
   else out["total"] = nullptr;
+}
+
+static void buildRemoteState(DynamicJsonDocument& doc, bool socketMessage) {
+  if (socketMessage) doc["type"] = "state";
+
+  doc["unit"] = settings.apiUnitNumber;
+  doc["deviceId"] = settings.deviceId;
+  doc["deviceName"] = settings.deviceName;
+  doc["eventId"] = settings.apiEventId;
+  doc["fw"] = settings.version;
+  doc["state"] = (int)race.state;
+  doc["winner"] = (int)race.winner;
+  doc["singleLaneTest"] = settings.singleLaneTest;
+  doc["rssi"] = (int)WiFi.RSSI();
+  doc["ssid"] = WiFi.SSID();
+
+  const bool leftReady = lights_is_lane_aligned_left();
+  const bool rightReady = lights_is_lane_aligned_right();
+  JsonObject lanes = doc.createNestedObject("lanes");
+  addLiveLane(lanes.createNestedObject("left"), LEFT_LANE, leftReady);
+  addLiveLane(lanes.createNestedObject("right"), RIGHT_LANE, rightReady);
+
+  if (lockApi()) {
+    doc["pending"] = pendingCountLocked();
+    unlockApi();
+  } else {
+    doc["pending"] = nullptr;
+  }
+
+  if (settings.apiLastCommandId > 0) {
+    doc["ackCommandId"] = settings.apiLastCommandId;
+    doc["ackResult"] = gLastCommandResult;
+  }
 }
 
 static String executeRemoteCommand(const String& command) {
@@ -230,6 +291,123 @@ static String executeRemoteCommand(const String& command) {
   return "rejected:unknown_command";
 }
 
+static void remoteSocketSendAck(uint32_t commandId, const String& result) {
+  if (!gRemoteWsConnected || !gRemoteWs.isConnected()) return;
+
+  StaticJsonDocument<256> doc;
+  doc["type"] = "ack";
+  doc["id"] = commandId;
+  doc["result"] = result;
+
+  String out;
+  serializeJson(doc, out);
+  gRemoteWs.sendTXT(out);
+}
+
+static void remoteSocketSendState() {
+  if (!gRemoteWsConnected || !gRemoteWs.isConnected()) return;
+
+  DynamicJsonDocument doc(3072);
+  buildRemoteState(doc, true);
+
+  String out;
+  out.reserve(1536);
+  serializeJson(doc, out);
+  gRemoteWs.sendTXT(out);
+}
+
+static void remoteSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
+  switch (type) {
+    case WStype_CONNECTED:
+      gRemoteWsConnected = true;
+      gRemoteWsConnectedAtMs = millis();
+      gConsecutiveTlsFailures = 0;
+      gRemoteLastResult = "socket online";
+      gNextRemoteStateMs = 0;
+      Serial.println("[Remote] Cloudflare WebSocket connected");
+      remoteSocketSendState();
+      break;
+
+    case WStype_DISCONNECTED:
+      if (gRemoteWsConnected) {
+        Serial.println("[Remote] Cloudflare WebSocket disconnected; poll fallback active");
+      }
+      gRemoteWsConnected = false;
+      gRemoteLastResult = "socket disconnected; poll fallback";
+      break;
+
+    case WStype_TEXT: {
+      StaticJsonDocument<384> doc;
+      const DeserializationError err = deserializeJson(doc, payload, length);
+      if (err) {
+        Serial.printf("[Remote] bad WebSocket JSON: %s\n", err.c_str());
+        return;
+      }
+
+      const String msgType = doc["type"] | "";
+      if (msgType != "command") return;
+
+      const uint32_t commandId = doc["id"] | 0U;
+      String command = doc["command"] | "";
+      command.trim();
+      command.toLowerCase();
+      if (!commandId || !command.length()) return;
+
+      String result;
+      if (commandId <= settings.apiLastCommandId) {
+        result = "already_processed";
+      } else {
+        result = executeRemoteCommand(command);
+        settings.apiLastCommandId = commandId;
+        gLastCommandResult = result;
+        gRemoteWsCommands++;
+
+        if (!settings_save()) {
+          gRemoteLastResult = "socket online; command ID save failed";
+        }
+
+        Serial.printf("[Remote] PUSH command %lu '%s' -> %s\n",
+                      (unsigned long)commandId,
+                      command.c_str(),
+                      result.c_str());
+      }
+
+      remoteSocketSendAck(commandId, result);
+      remoteSocketSendState();
+      break;
+    }
+
+    default:
+      break;
+  }
+}
+
+static bool remoteSocketStart() {
+  if (gRemoteWsStarted) return true;
+
+  String host;
+  String ignoredPath;
+  if (!parseHttpsUrl(settings.apiUrl, host, ignoredPath)) {
+    gRemoteLastResult = "bad API URL";
+    return false;
+  }
+
+  String path = String(REMOTE_SOCKET_PATH) + "?deviceId=" + settings.deviceId;
+  gRemoteWsHeaders = "X-API-Key: " + settings.apiKey + "\r\nX-Device-Id: " + settings.deviceId;
+
+  // Empty subprotocol: Cloudflare does not need a Sec-WebSocket-Protocol value.
+  // No fingerprint/CA is supplied, matching the existing HTTPS sender's
+  // intentionally-insecure certificate mode.
+  gRemoteWs.beginSSL(host.c_str(), 443, path.c_str(), nullptr, "");
+  gRemoteWs.setExtraHeaders(gRemoteWsHeaders.c_str());
+  gRemoteWs.onEvent(remoteSocketEvent);
+  gRemoteWs.setReconnectInterval(REMOTE_SOCKET_RECONNECT_MS);
+
+  gRemoteWsStarted = true;
+  gRemoteLastResult = "socket connecting";
+  return true;
+}
+
 static bool remotePoll() {
   String host;
   String ignoredPath;
@@ -238,38 +416,11 @@ static bool remotePoll() {
     return false;
   }
 
-  DynamicJsonDocument doc(1536);
-  doc["unit"] = settings.apiUnitNumber;
-  doc["deviceId"] = settings.deviceId;
-  doc["deviceName"] = settings.deviceName;
-  doc["eventId"] = settings.apiEventId;
-  doc["fw"] = settings.version;
-  doc["state"] = (int)race.state;
-  doc["winner"] = (int)race.winner;
-  doc["singleLaneTest"] = settings.singleLaneTest;
-  doc["rssi"] = (int)WiFi.RSSI();
-  doc["ssid"] = WiFi.SSID();
-
-  const bool leftReady = lights_is_lane_aligned_left();
-  const bool rightReady = lights_is_lane_aligned_right();
-  JsonObject lanes = doc.createNestedObject("lanes");
-  addLiveLane(lanes.createNestedObject("left"), LEFT_LANE, leftReady);
-  addLiveLane(lanes.createNestedObject("right"), RIGHT_LANE, rightReady);
-
-  if (lockApi()) {
-    doc["pending"] = pendingCountLocked();
-    unlockApi();
-  } else {
-    doc["pending"] = nullptr;
-  }
-
-  if (settings.apiLastCommandId > 0) {
-    doc["ackCommandId"] = settings.apiLastCommandId;
-    doc["ackResult"] = gLastCommandResult;
-  }
+  DynamicJsonDocument doc(3072);
+  buildRemoteState(doc, false);
 
   String payload;
-  payload.reserve(768);
+  payload.reserve(1536);
   serializeJson(doc, payload);
 
   WiFiClientSecure client;
@@ -331,7 +482,7 @@ static bool remotePoll() {
     return false;
   }
 
-  gRemoteLastResult = "online";
+  gRemoteLastResult = "poll fallback online";
 
   if (commandId > settings.apiLastCommandId && command.length()) {
     gLastCommandResult = executeRemoteCommand(command);
@@ -443,16 +594,29 @@ void apiupload_tick() {
 
   gStaDisconnectedSinceMs = 0;
 
-  // Remote control stays intentionally simple: one outbound HTTPS poll carries
-  // live state and can return at most one command. A failed network backs off
-  // to 10 seconds so bad venue Wi-Fi cannot thrash the ESP32.
-  if (!gNextRemotePollMs || (int32_t)(now - gNextRemotePollMs) >= 0) {
+  // Primary remote-control path: a single persistent outbound WSS connection.
+  // This removes the old 0-2 second command wait and avoids a fresh TLS
+  // handshake every two seconds. The HTTPS poll remains a safe fallback.
+  (void)remoteSocketStart();
+  if (gRemoteWsStarted) gRemoteWs.loop();
+
+  if (gRemoteWsConnected && gRemoteWs.isConnected()) {
+    const uint32_t stateInterval =
+      (race.state == RS_IDLE || race.state == RS_ENDED)
+        ? REMOTE_STATE_IDLE_MS
+        : REMOTE_STATE_ACTIVE_MS;
+
+    if (!gNextRemoteStateMs || (int32_t)(now - gNextRemoteStateMs) >= 0) {
+      remoteSocketSendState();
+      gNextRemoteStateMs = millis() + stateInterval;
+    }
+  } else if (!gNextRemotePollMs || (int32_t)(now - gNextRemotePollMs) >= 0) {
     const bool ok = remotePoll();
     gNextRemotePollMs = millis() + (ok ? REMOTE_POLL_OK_MS : REMOTE_POLL_FAIL_MS);
   }
 
-  // Final-result uploads remain forbidden while timing is active. Remote polling
-  // above is low-priority Core-0 work and never performs timing calculations.
+  // Final-result uploads remain forbidden while timing is active. All cloud
+  // networking above remains low-priority Core-0 work and never calculates time.
   if (race.state != RS_IDLE && race.state != RS_ENDED) return;
 
   if (gNextAttemptMs && (int32_t)(now - gNextAttemptMs) < 0) return;
@@ -559,6 +723,13 @@ String apiupload_status_json() {
   d["remote"] = gRemoteLastResult;
   d["lastCommandId"] = settings.apiLastCommandId;
   d["lastCommandResult"] = gLastCommandResult;
+  d["remoteTransport"] = gRemoteWsConnected ? "websocket" : "poll-fallback";
+  d["socketConnected"] = gRemoteWsConnected;
+  d["socketConnectedForMs"] =
+    (gRemoteWsConnected && gRemoteWsConnectedAtMs)
+      ? (uint32_t)(now - gRemoteWsConnectedAtMs)
+      : 0;
+  d["socketCommands"] = gRemoteWsCommands;
 
   // Diagnostics for the Cloudflare/TLS failure seen in the field.
   d["uptimeMs"] = now;
