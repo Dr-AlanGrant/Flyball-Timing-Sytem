@@ -10,6 +10,7 @@
 #include <WiFiClientSecure.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <freertos/task.h>
 
 static SemaphoreHandle_t gApiMutex = nullptr;
 static String gLastResult = "not started";
@@ -18,11 +19,36 @@ static String gLastCommandResult = "none";
 static volatile uint32_t gNextAttemptMs = 0;
 static volatile uint32_t gNextRemotePollMs = 0;
 
+// Upload/TLS health telemetry. These are intentionally simple scalars so the
+// local status endpoint can still report what happened if the network task is
+// unhealthy.
+static volatile uint32_t gUploadHeartbeatMs = 0;
+static volatile uint32_t gLastTlsMs = 0;
+static volatile int32_t  gLastTlsError = 0;
+static volatile uint32_t gConsecutiveTlsFailures = 0;
+static volatile uint32_t gTotalTlsFailures = 0;
+static volatile uint32_t gLastReconnectAttemptMs = 0;
+static volatile uint32_t gStaDisconnectedSinceMs = 0;
+static volatile uint32_t gUplinkReconnects = 0;
+static volatile UBaseType_t gUploadStackHighWater = 0;
+
 static const uint32_t RETRY_MS = 15000;
 static const uint32_t NEXT_ITEM_MS = 250;
 static const uint32_t AFTER_RACE_DELAY_MS = 750;
 static const uint32_t REMOTE_POLL_OK_MS = 2000;
 static const uint32_t REMOTE_POLL_FAIL_MS = 10000;
+
+// WiFiClientSecure defaults to a very long TLS handshake timeout. Bound both
+// the TCP connect and TLS handshake so a bad socket cannot pin taskUpload for
+// minutes and block both remote control and queued race uploads.
+static const uint32_t TLS_CONNECT_TIMEOUT_MS = 5000;
+static const uint32_t TLS_HANDSHAKE_TIMEOUT_SEC = 8;
+
+// Recovery is deliberately conservative: only rejoin the uplink while timing
+// is idle/ended, never during COUNTDOWN/GREEN/RUNNING.
+static const uint32_t TLS_FAILURES_BEFORE_RECONNECT = 3;
+static const uint32_t STA_DISCONNECT_GRACE_MS = 5000;
+static const uint32_t STA_RECONNECT_RETRY_MS = 15000;
 static const char* REMOTE_POLL_PATH = "/api/device/poll";
 static const char* DEVICE_HEADER = "Light Tree Pero";
 
@@ -81,6 +107,45 @@ static bool parseHttpsUrl(const String& url, String& host, String& path) {
   host.trim();
 
   return host.length() > 0;
+}
+
+static bool networkRecoverySafe() {
+  return race.state == RS_IDLE || race.state == RS_ENDED;
+}
+
+static void noteTlsConnect(WiFiClientSecure& client, bool ok, uint32_t elapsedMs) {
+  gLastTlsMs = elapsedMs;
+  if (ok) {
+    gLastTlsError = 0;
+    gConsecutiveTlsFailures = 0;
+    return;
+  }
+
+  char err[96] = {0};
+  gLastTlsError = (int32_t)client.lastError(err, sizeof(err));
+  gConsecutiveTlsFailures++;
+  gTotalTlsFailures++;
+}
+
+static void forceUplinkReconnectIfSafe() {
+  if (!networkRecoverySafe()) return;
+  if (gConsecutiveTlsFailures < TLS_FAILURES_BEFORE_RECONNECT) return;
+
+  const uint32_t now = millis();
+  if (gLastReconnectAttemptMs &&
+      (int32_t)(now - gLastReconnectAttemptMs) < (int32_t)STA_RECONNECT_RETRY_MS) {
+    return;
+  }
+
+  gLastReconnectAttemptMs = now;
+  gUplinkReconnects++;
+  gConsecutiveTlsFailures = 0;
+
+  Serial.println("[Remote] repeated TLS failures; cycling STA uplink");
+  // Keep the tree SoftAP alive. Do not erase the saved station credentials.
+  WiFi.disconnect(/*wifioff=*/false, /*eraseap=*/false);
+  delay(100);
+  WiFi.reconnect();
 }
 
 static void addLane(JsonObject out, LaneId id) {
@@ -210,9 +275,15 @@ static bool remotePoll() {
   WiFiClientSecure client;
   client.setInsecure();
   client.setTimeout(4000);
+  client.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_SEC);
 
-  if (!client.connect(host.c_str(), 443)) {
+  const uint32_t tlsStart = millis();
+  const bool connected = client.connect(host.c_str(), 443, (int32_t)TLS_CONNECT_TIMEOUT_MS);
+  noteTlsConnect(client, connected, millis() - tlsStart);
+
+  if (!connected) {
     gRemoteLastResult = "connect failed";
+    forceUplinkReconnectIfSafe();
     return false;
   }
 
@@ -346,11 +417,31 @@ void apiupload_queue_final() {
 }
 
 void apiupload_tick() {
+  const uint32_t now = millis();
+  gUploadHeartbeatMs = now;
+  gUploadStackHighWater = uxTaskGetStackHighWaterMark(nullptr);
+
   if (!settings.apiUploadEnabled) return;
   if (!settings.apiKey.length()) return;
-  if (WiFi.status() != WL_CONNECTED) return;
 
-  const uint32_t now = millis();
+  if (WiFi.status() != WL_CONNECTED) {
+    if (!gStaDisconnectedSinceMs) gStaDisconnectedSinceMs = now;
+
+    // ESP32 auto-reconnect handles the normal case. This is a fallback if the
+    // STA remains down, and it is never attempted during an active race.
+    if (networkRecoverySafe() &&
+        (int32_t)(now - gStaDisconnectedSinceMs) >= (int32_t)STA_DISCONNECT_GRACE_MS &&
+        (!gLastReconnectAttemptMs ||
+         (int32_t)(now - gLastReconnectAttemptMs) >= (int32_t)STA_RECONNECT_RETRY_MS)) {
+      gLastReconnectAttemptMs = now;
+      gUplinkReconnects++;
+      Serial.println("[Remote] STA still disconnected; requesting reconnect");
+      WiFi.reconnect();
+    }
+    return;
+  }
+
+  gStaDisconnectedSinceMs = 0;
 
   // Remote control stays intentionally simple: one outbound HTTPS poll carries
   // live state and can return at most one command. A failed network backs off
@@ -397,10 +488,16 @@ void apiupload_tick() {
   WiFiClientSecure client;
   client.setInsecure();
   client.setTimeout(5000);
+  client.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_SEC);
 
   gLastResult = "uploading";
-  if (!client.connect(host.c_str(), 443)) {
+  const uint32_t tlsStart = millis();
+  const bool connected = client.connect(host.c_str(), 443, (int32_t)TLS_CONNECT_TIMEOUT_MS);
+  noteTlsConnect(client, connected, millis() - tlsStart);
+
+  if (!connected) {
     gLastResult = "upload pending: connect failed";
+    forceUplinkReconnectIfSafe();
     return;
   }
 
@@ -447,7 +544,9 @@ void apiupload_tick() {
 }
 
 String apiupload_status_json() {
-  StaticJsonDocument<768> d;
+  StaticJsonDocument<1024> d;
+
+  const uint32_t now = millis();
 
   d["enabled"] = settings.apiUploadEnabled;
   d["unit"] = settings.apiUnitNumber;
@@ -460,6 +559,18 @@ String apiupload_status_json() {
   d["remote"] = gRemoteLastResult;
   d["lastCommandId"] = settings.apiLastCommandId;
   d["lastCommandResult"] = gLastCommandResult;
+
+  // Diagnostics for the Cloudflare/TLS failure seen in the field.
+  d["uptimeMs"] = now;
+  d["freeHeap"] = ESP.getFreeHeap();
+  d["minFreeHeap"] = ESP.getMinFreeHeap();
+  d["uploadHeartbeatAgeMs"] = gUploadHeartbeatMs ? (uint32_t)(now - gUploadHeartbeatMs) : nullptr;
+  d["uploadStackHwmBytes"] = (uint32_t)gUploadStackHighWater;
+  d["lastTlsMs"] = gLastTlsMs;
+  d["lastTlsError"] = gLastTlsError;
+  d["tlsFailuresConsecutive"] = gConsecutiveTlsFailures;
+  d["tlsFailuresTotal"] = gTotalTlsFailures;
+  d["uplinkReconnects"] = gUplinkReconnects;
 
   if (lockApi()) {
     d["pending"] = pendingCountLocked();
