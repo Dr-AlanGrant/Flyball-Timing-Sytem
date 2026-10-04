@@ -564,7 +564,8 @@ String apiupload_status_json() {
   d["uptimeMs"] = now;
   d["freeHeap"] = ESP.getFreeHeap();
   d["minFreeHeap"] = ESP.getMinFreeHeap();
-  d["uploadHeartbeatAgeMs"] = gUploadHeartbeatMs ? (uint32_t)(now - gUploadHeartbeatMs) : nullptr;
+  if (gUploadHeartbeatMs) d["uploadHeartbeatAgeMs"] = (uint32_t)(now - gUploadHeartbeatMs);
+  else d["uploadHeartbeatAgeMs"] = nullptr;
   d["uploadStackHwmBytes"] = (uint32_t)gUploadStackHighWater;
   d["lastTlsMs"] = gLastTlsMs;
   d["lastTlsError"] = gLastTlsError;
