@@ -31,6 +31,10 @@
 // 2.5-second "no sensors at all" after every accepted S
 static const uint16_t BLOCK_BOTH_MS       = 2500;
 
+// Raw beam transitions must remain active this long before they become real
+// timing events. The accepted event keeps the timestamp from the FIRST edge.
+static const uint16_t SENSOR_STABLE_MS     = 10;
+
 // End protection (UI stop)
 static const unsigned long END_LOCKOUT_MS = 5000;
 
@@ -48,12 +52,21 @@ static inline bool rising_to_active(int prev, int cur) {
   if (SENSOR_ACTIVE_HIGH) return (prev == LOW && cur == HIGH);
   else                     return (prev == HIGH && cur == LOW);
 }
+static inline bool level_is_active(int level) {
+  return SENSOR_ACTIVE_HIGH ? (level == HIGH) : (level == LOW);
+}
 
 // =============== Data structures ===============
 Race race;
 
+struct BeamFilter {
+  bool pending = false;
+  unsigned long firstActiveMs = 0;
+  SensorFilterStats stats;
+};
+
 struct LaneRuntime {
-  // last raw levels & debounce stamps
+  // last raw levels & accepted-event holdoff stamps
   int prevS = -1, prevP = -1;
   unsigned long dS = 0, dP = 0;
 
@@ -62,6 +75,10 @@ struct LaneRuntime {
 
   // simple order-only pass flag: set by P after block, cleared by next S
   bool sawPsinceBlock = false;
+
+  // True stable-input validation. Stats intentionally survive race resets.
+  BeamFilter sFilter;
+  BeamFilter pFilter;
 };
 
 static LaneRuntime LRT[2];
@@ -78,6 +95,10 @@ static void rt_clear_lane(LaneRuntime& R) {
   R.dS = R.dP = 0;
   R.blockBothUntil = 0;
   R.sawPsinceBlock = false;
+  R.sFilter.pending = false;
+  R.sFilter.firstActiveMs = 0;
+  R.pFilter.pending = false;
+  R.pFilter.firstActiveMs = 0;
 }
 
 // ======= Winner helpers =======
@@ -298,36 +319,82 @@ void timing_end() {
   DBG("[end] ENDED winner=%d\n", (int)race.winner);
 }
 
+static bool validate_beam(BeamFilter& F,
+                          int prevLevel,
+                          int currentLevel,
+                          unsigned long now,
+                          unsigned long lastAcceptedMs,
+                          uint16_t retriggerHoldoffMs,
+                          unsigned long& eventMs) {
+  const bool rawEdge = rising_to_active(prevLevel, currentLevel);
+
+  if (rawEdge) {
+    ++F.stats.rawEdges;
+
+    // Preserve the existing configurable retrigger holdoff, but do not let a
+    // suppressed transition become a delayed event after the holdoff expires.
+    if (now - lastAcceptedMs < retriggerHoldoffMs) {
+      ++F.stats.holdoffSuppressed;
+    } else if (!F.pending) {
+      F.pending = true;
+      F.firstActiveMs = now;
+    }
+  }
+
+  if (!F.pending) return false;
+
+  if (!level_is_active(currentLevel)) {
+    // The beam returned clear before the validation window completed.
+    ++F.stats.rejectedGlitches;
+    F.pending = false;
+    F.firstActiveMs = 0;
+    return false;
+  }
+
+  if (now - F.firstActiveMs < SENSOR_STABLE_MS) return false;
+
+  // Confirmed real event. Keep the timestamp from the original raw edge so
+  // validation adds no timing offset to the race result.
+  eventMs = F.firstActiveMs;
+  ++F.stats.acceptedEdges;
+  F.pending = false;
+  F.firstActiveMs = 0;
+  return true;
+}
+
 static void process_lane_inputs(LaneId lane, int sLevel, int pLevel, unsigned long now) {
   LaneRuntime& R = laneRt(lane);
 
-  // The 2.5-second blind window must be a TRUE blind window. Raw beam activity
-  // during it is intentionally discarded and must not start a debounce timer
-  // that could suppress the first legitimate edge after the window expires.
+  // The 2.5-second blind window is still a TRUE blind window. Raw activity
+  // during it is discarded and cannot leave a pending validation behind.
   if (now < R.blockBothUntil) {
+    R.sFilter.pending = false;
+    R.pFilter.pending = false;
     R.prevS = sLevel;
     R.prevP = pLevel;
     return;
   }
 
-  // These values are user-configurable from Settings. A value of 0 disables
-  // debounce. They only suppress repeated edges on the SAME beam after the
-  // 2.5-second race lockout has expired.
   const uint16_t dbS = settings.debounceStart;
   const uint16_t dbP = settings.debounceEarly;
 
-  const bool sEdge = rising_to_active(R.prevS, sLevel) && (now - R.dS >= dbS);
-  const bool pEdge = rising_to_active(R.prevP, pLevel) && (now - R.dP >= dbP);
+  unsigned long pEventMs = 0;
+  unsigned long sEventMs = 0;
 
-  // P always goes first when both appear in the same scheduler tick. That
-  // biases an extremely tight PS exchange toward clean instead of a false SP.
-  if (pEdge) {
-    R.dP = now;
-    handle_P_edge(lane, now);
+  const bool pAccepted = validate_beam(R.pFilter, R.prevP, pLevel, now,
+                                       R.dP, dbP, pEventMs);
+  const bool sAccepted = validate_beam(R.sFilter, R.prevS, sLevel, now,
+                                       R.dS, dbS, sEventMs);
+
+  // Preserve the existing bias: if START and PASS validate in the same timing
+  // tick, PASS is processed first so a truly simultaneous exchange is clean.
+  if (pAccepted) {
+    R.dP = pEventMs;
+    handle_P_edge(lane, pEventMs);
   }
-  if (sEdge) {
-    R.dS = now;
-    handle_S_edge(lane, now);
+  if (sAccepted) {
+    R.dS = sEventMs;
+    handle_S_edge(lane, sEventMs);
   }
 
   R.prevS = sLevel;
@@ -369,6 +436,15 @@ float get_total_time(LaneId lane) {
   float total = race.lanes[lane].startTimeSec;
   for (uint8_t i = 0; i < race.lanes[lane].finishedCount; i++) total += race.lanes[lane].dogTimes[i];
   return total;
+}
+
+SensorFilterStats timing_get_filter_stats(LaneId lane, bool passBeam) {
+  const LaneRuntime& R = laneRt(lane);
+  return passBeam ? R.pFilter.stats : R.sFilter.stats;
+}
+
+uint16_t timing_sensor_filter_ms() {
+  return SENSOR_STABLE_MS;
 }
 
 void save_current_race() {
