@@ -196,7 +196,7 @@ void processPacket(const FbTestPacket& p, int64_t received, IPAddress from, uint
   if (p.type == FBTEST_SYNC_REQUEST) {
     if (raceActive) {
       // First packet after a restart can arrive during a race: request PAUSE.
-      if (!nodeAcknowledged) sendMode();
+      sendMode();  // Also handles a node reboot during a race.
       return;
     }
     FbTestPacket reply = p;
@@ -223,7 +223,7 @@ String summaryJson() {
   String s;
   s.reserve(380);
   s += "{\"mode\":\""; s += raceActive ? "RACING" : "READY";
-  s += "\",\"nodeConnected\":"; s += (nodeSeen && millis()-lastPacketMs<5000) ? "true" : "false";
+  s += "\",\"nodeRecentlyHeard\":"; s += (nodeSeen && millis()-lastPacketMs<5000) ? "true" : "false";
   s += ",\"nodeIP\":\""; s += nodeSeen ? nodeIp.toString() : ""; s += "\"";
   s += ",\"run\":"; s += runNumber;
   s += ",\"stored\":"; s += rowCount;
