@@ -234,7 +234,9 @@ String summaryJson() {
   s += ",\"leftWirelessOnly\":"; s += leftWifiOnly;
   s += ",\"leftMatched\":"; s += leftPaired;
   s += ",\"rightWired\":"; s += rightWired;
-  s += ",\"maxAbsErrorUs\":"; s += (long long)largestAbsErrorUs;
+  char maxErrorText[32];
+  snprintf(maxErrorText, sizeof(maxErrorText), "%lld", (long long)largestAbsErrorUs);
+  s += ",\"maxAbsErrorUs\":"; s += maxErrorText;
   s += ",\"wiredQueueDrops\":"; s += wiredDropped;
   s += ",\"rejectedPackets\":"; s += packetRejected;
   s += ",\"duplicateEvents\":"; s += eventDuplicates;
