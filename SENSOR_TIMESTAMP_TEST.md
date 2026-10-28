@@ -9,6 +9,12 @@ The existing flyball tree firmware still makes all race and fault decisions from
 
 The new node records LEFT START and LEFT PASS; the master records wired START/PASS events for BOTH lanes. Only left events can have wireless comparisons. Raw edge timestamps are recorded even when the official 2.5-second race lockout would ignore that event.
 
+## New 10 ms stable-input filter
+
+The official tree timing inputs now require START/PASS to remain continuously active for **10 ms** before the event is accepted. The accepted event still uses the timestamp from the **first raw edge**, so the validation window does not add 10 ms to the measured dog time. A beam that returns clear before 10 ms is counted as a rejected glitch and cannot create an early-pass/false-start event.
+
+The side WiFi sensor node applies the same 10 ms validation before transmitting an event, again preserving its first-edge timestamp. Its Serial Monitor reports START/PASS raw, accepted, and rejected-glitch counters. The tree's `/sensor-test` page reports equivalent filter counters for all four wired inputs.
+
 **Do not use as a competition timing replacement.** This is a diagnostic branch and has not been compiled with an ESP32 toolchain or tested on the hardware.
 
 ## Master ESP32 existing wiring (unchanged)
@@ -86,6 +92,8 @@ Additional endpoints:
 
 The CSV contains: row, run, lane, sensor, status, wired_us, sensor_raw_us, sensor_corrected_us, wifi_received_us, offset_us, sync_rtt_us, sync_age_ms, error_us, delivery_lag_us, event_seq.
 
+The `/sensor-test` status JSON also includes `stableFilterMs` plus raw/accepted/glitch/holdoff counters for LEFT START, LEFT PASS, RIGHT START, and RIGHT PASS. These counters survive race resets and clear on reboot.
+
 The three statuses are MATCHED, WIRED_ONLY, and WIRELESS_ONLY. For a MATCHED row, error_us = corrected wireless sensor time - wired trigger time. Delivery lag = packet received time - wired trigger time. When no sync estimate exists, corrected time is 0 and error_us must NOT be interpreted as zero timing error. The run number identifies the tree's race start session; idle events may have the preceding run number.
 
 **Storage limit: newest 640 records in RAM.** Older records roll off, and a power cycle erases the log. Export periodically. There is no flash logging or cloud upload for these measurements. Download is blocked during active races to avoid causing timing disturbances.
@@ -94,7 +102,7 @@ The three statuses are MATCHED, WIRED_ONLY, and WIRELESS_ONLY. For a MATCHED row
 
 1. With everything unpowered, identify both actual sensor outputs. Measure inactive/active voltages and determine NPN/PNP, push-pull or open collector behavior before selecting optocoupler input wiring.
 2. Flash master test firmware with node disconnected. Confirm original wired timing and controls are still correct.
-3. Connect the sensor ESP32 with both optocouplers. Trigger START and PASS repeatedly in the READY state. Verify node Serial Monitor reports sync and main /sensor-test reports LEFT MATCHED rows. Compare with the original wire signal under load.
+3. Connect the sensor ESP32 with both optocouplers. Trigger START and PASS repeatedly in the READY state. Verify node Serial Monitor reports sync and main /sensor-test reports LEFT MATCHED rows. Briefly flick each input for less than 10 ms if you can do so safely; the glitch counter should increase without creating an accepted timing event. Compare with the original wire signal under load.
 4. Allow 20–30 seconds of READY sync, then arm a race, trigger realistic pass/start events, and finish. Do not unplug or reset until exporting the CSV.
 5. Repeat across multiple races, look for unmatched events, errors, high WiFi delivery lags, and error drift versus time within each race.
 6. Test near the actual tree and with normal tablet/WiFi use. A good bench result alone is not a reliability proof.
