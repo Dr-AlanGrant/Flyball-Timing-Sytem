@@ -386,13 +386,24 @@ static void process_lane_inputs(LaneId lane, int sLevel, int pLevel, unsigned lo
   const bool sAccepted = validate_beam(R.sFilter, R.prevS, sLevel, now,
                                        R.dS, dbS, sEventMs);
 
-  // Preserve the existing bias: if START and PASS validate in the same timing
-  // tick, PASS is processed first so a truly simultaneous exchange is clean.
-  if (pAccepted) {
+  // Judge order from the ORIGINAL edge timestamps, not from when the
+  // 10 ms validation completes. Exact ties keep the existing PASS-first bias.
+  if (pAccepted && sAccepted) {
+    if (pEventMs <= sEventMs) {
+      R.dP = pEventMs;
+      handle_P_edge(lane, pEventMs);
+      R.dS = sEventMs;
+      handle_S_edge(lane, sEventMs);
+    } else {
+      R.dS = sEventMs;
+      handle_S_edge(lane, sEventMs);
+      R.dP = pEventMs;
+      handle_P_edge(lane, pEventMs);
+    }
+  } else if (pAccepted) {
     R.dP = pEventMs;
     handle_P_edge(lane, pEventMs);
-  }
-  if (sAccepted) {
+  } else if (sAccepted) {
     R.dS = sEventMs;
     handle_S_edge(lane, sEventMs);
   }
