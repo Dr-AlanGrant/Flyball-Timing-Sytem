@@ -8,6 +8,7 @@
 #include "Ota.h"
 #include "UpdateWeb.h"
 #include "ApiUpload.h"
+#include "SensorTest.h"
 
 // ---------- Button debounce state ----------
 static uint8_t lastStartBtn = HIGH;
@@ -129,6 +130,7 @@ void taskTimingFn(void*) {
 // Runs on Core 0 (latency-sensitive local networking + OTA)
 void taskWebFn(void*) {
   for (;;) {
+    sensor_test_tick(); // Passive WiFi timing experiment + wired log (Core 0)
     webapi_tick();      // HTTP + WebSocket service
     ota_tick();         // ArduinoOTA stays responsive
     vTaskDelay(2 / portTICK_PERIOD_MS);
@@ -187,6 +189,7 @@ void setup() {
   // Register auxiliary HTTP routes before webapi_begin() starts the server.
   updateweb_begin();
   webapi_begin();          // Wi-Fi AP + optional STA + HTTP/WS
+  sensor_test_begin();     // Passive wired edge interrupts + UDP test listener
   ota_begin("flyball", nullptr);
 
   // Help web UI responsiveness on mobile/STA
