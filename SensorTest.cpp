@@ -220,8 +220,14 @@ String summaryJson() {
     else if (r.flags == 2) ++leftWifiOnly;
     else ++leftPaired;
   }
+
+  const SensorFilterStats ls = timing_get_filter_stats(LEFT_LANE, false);
+  const SensorFilterStats lp = timing_get_filter_stats(LEFT_LANE, true);
+  const SensorFilterStats rs = timing_get_filter_stats(RIGHT_LANE, false);
+  const SensorFilterStats rp = timing_get_filter_stats(RIGHT_LANE, true);
+
   String s;
-  s.reserve(380);
+  s.reserve(760);
   s += "{\"mode\":\""; s += raceActive ? "RACING" : "READY";
   s += "\",\"nodeRecentlyHeard\":"; s += (nodeSeen && millis()-lastPacketMs<5000) ? "true" : "false";
   s += ",\"nodeIP\":\""; s += nodeSeen ? nodeIp.toString() : ""; s += "\"";
@@ -240,9 +246,25 @@ String summaryJson() {
   s += ",\"wiredQueueDrops\":"; s += wiredDropped;
   s += ",\"rejectedPackets\":"; s += packetRejected;
   s += ",\"duplicateEvents\":"; s += eventDuplicates;
+
+  s += ",\"stableFilterMs\":"; s += timing_sensor_filter_ms();
+  auto addStats = [&](const char* name, const SensorFilterStats& st) {
+    s += ",\""; s += name; s += "\":{";
+    s += "\"raw\":"; s += st.rawEdges;
+    s += ",\"accepted\":"; s += st.acceptedEdges;
+    s += ",\"glitches\":"; s += st.rejectedGlitches;
+    s += ",\"holdoff\":"; s += st.holdoffSuppressed;
+    s += "}";
+  };
+  addStats("leftStartFilter", ls);
+  addStats("leftPassFilter", lp);
+  addStats("rightStartFilter", rs);
+  addStats("rightPassFilter", rp);
+
   s += "}";
   return s;
 }
+
 void serveCSV(WebServer& server) {
   if (raceActive) {
     server.send(409, "text/plain", "End the race before downloading the log.");
