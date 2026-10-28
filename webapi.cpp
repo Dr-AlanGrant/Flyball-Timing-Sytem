@@ -3,6 +3,7 @@
 #include "Settings.h"
 #include "Timing.h"
 #include "ApiUpload.h"
+#include "SensorTest.h"
 
 #include <WiFi.h>          // ESP32
 #include <WebServer.h>     // ESP32 HTTP server
@@ -652,6 +653,8 @@ void webapi_begin() {
     send_not_found();
   });
 
+  // Experimental diagnostics only; race endpoints remain unchanged.
+  sensor_test_register_routes(server);
   server.begin();
 
   ws.begin();
