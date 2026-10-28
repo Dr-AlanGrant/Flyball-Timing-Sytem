@@ -44,6 +44,13 @@ struct Race {
   int8_t        winner    = -1;   // -1 none/tie, 0 left, 1 right
 };
 
+struct SensorFilterStats {
+  uint32_t rawEdges = 0;
+  uint32_t acceptedEdges = 0;
+  uint32_t rejectedGlitches = 0;
+  uint32_t holdoffSuppressed = 0;
+};
+
 struct SavedRace {
   unsigned long seqStart   = 0;
   unsigned long greenAt    = 0;
@@ -72,6 +79,10 @@ float   get_time(LaneId lane, uint8_t i);
 bool    get_fault(LaneId lane, uint8_t i);
 float   get_start_time(LaneId lane);
 float   get_total_time(LaneId lane);
+
+// Sensor input filter diagnostics. "passBeam" false=START, true=PASS.
+SensorFilterStats timing_get_filter_stats(LaneId lane, bool passBeam);
+uint16_t timing_sensor_filter_ms();
 
 // Persistence
 void    save_current_race();
