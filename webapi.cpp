@@ -50,6 +50,7 @@ static void build_live_json(JsonDocument& doc) {
   doc["state"]      = (int)race.state;   // 0=IDLE,1=COUNTDOWN,2=GREEN,3=RUNNING,4=ENDED
   doc["startedAt"]  = race.startedAt;
   doc["greenAt"]    = race.greenAt;
+  doc["scoringQueueDrops"] = timing_drops();
   doc["nowMs"]      = (uint32_t)millis();
   doc["liveSeq"]     = __atomic_load_n(&liveRevision, __ATOMIC_RELAXED);
 

@@ -89,4 +89,9 @@ void    save_current_race();
 uint8_t timing_saved_count();
 bool    timing_get_saved(uint8_t idxFromNewest, SavedRace& out);
 
+class WebServer;
+int64_t IRAM_ATTR timing_capture(uint8_t lane, uint8_t beam, bool active);
+void timing_green();
+uint32_t timing_drops();
+void timing_csv(WebServer& server);
 #endif // TIMING_H

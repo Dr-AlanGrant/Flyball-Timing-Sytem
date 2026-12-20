@@ -8,9 +8,7 @@
 #include <driver/gpio.h>
 #include <stdlib.h>
 
-// This is a diagnostic ONLY. Nothing here calls timing handlers or changes lights.
-// The wired signals are observed by separate edge interrupts; the original
-// timing_tick_inputs() is still the sole source of official race results.
+// Share the wired ISR. UDP and comparison logging never feed the scoring queue.
 
 namespace {
 WiFiUDP udp;
@@ -35,8 +33,10 @@ WirePulse pulses[PULSE_QUEUE];
 volatile uint8_t pulseIn = 0, pulseOut = 0;
 portMUX_TYPE pulseMux = portMUX_INITIALIZER_UNLOCKED;
 
-void IRAM_ATTR queueWire(uint8_t lane, uint8_t beam) {
-  const int64_t t = esp_timer_get_time();
+void IRAM_ATTR queueWire(uint8_t lane, uint8_t beam, int pin) {
+  const bool active = gpio_get_level((gpio_num_t)pin) == SENSOR_ACTIVE_HIGH;
+  const int64_t t = timing_capture(lane, beam, active);
+  if (!active) return;
   portENTER_CRITICAL_ISR(&pulseMux);
   const uint8_t next = (uint8_t)((pulseIn + 1) % PULSE_QUEUE);
   if (next == pulseOut) ++wiredDropped;
@@ -46,10 +46,10 @@ void IRAM_ATTR queueWire(uint8_t lane, uint8_t beam) {
   }
   portEXIT_CRITICAL_ISR(&pulseMux);
 }
-void IRAM_ATTR isrLS() { queueWire(0, FBTEST_START); }
-void IRAM_ATTR isrLP() { queueWire(0, FBTEST_PASS); }
-void IRAM_ATTR isrRS() { queueWire(1, FBTEST_START); }
-void IRAM_ATTR isrRP() { queueWire(1, FBTEST_PASS); }
+void IRAM_ATTR isrLS() { queueWire(0, FBTEST_START, START_LEFT_PIN); }
+void IRAM_ATTR isrLP() { queueWire(0, FBTEST_PASS, EARLY_LEFT_PIN); }
+void IRAM_ATTR isrRS() { queueWire(1, FBTEST_START, START_RIGHT_PIN); }
+void IRAM_ATTR isrRP() { queueWire(1, FBTEST_PASS, EARLY_RIGHT_PIN); }
 
 bool popWire(WirePulse& out) {
   bool ok = false;
@@ -243,6 +243,7 @@ String summaryJson() {
   char maxErrorText[32];
   snprintf(maxErrorText, sizeof(maxErrorText), "%lld", (long long)largestAbsErrorUs);
   s += ",\"maxAbsErrorUs\":"; s += maxErrorText;
+  s += ",\"scoringQueueDrops\":"; s += timing_drops();
   s += ",\"wiredQueueDrops\":"; s += wiredDropped;
   s += ",\"rejectedPackets\":"; s += packetRejected;
   s += ",\"duplicateEvents\":"; s += eventDuplicates;
@@ -302,7 +303,7 @@ body{font:16px system-ui,sans-serif;max-width:800px;margin:30px auto;padding:0 1
 pre{background:#f3f6f8;padding:16px;border-radius:8px;overflow:auto;font-size:14px}
 a{color:#1465a5} .note{color:#555}</style></head><body>
 <h2>Sensor timestamp comparison</h2>
-<p>Passive logger: existing wired race timing is unchanged.</p>
+<p>Wired scoring with passive Wi-Fi comparison. <a href="/v1/timing.csv">Download timing decisions after End</a></p>
 <pre id="status">Reading test status...</pre>
 <p><a href="/v1/sensor-test.csv">Download all retained events (CSV)</a></p>
 <p class="note">CSV download is disabled while racing. Rows are stored in RAM only and the oldest
@@ -322,7 +323,7 @@ refresh();setInterval(refresh,2000);
 void sensor_test_begin() {
   if (!udp.begin(FBTEST_MASTER_PORT)) Serial.println("[SENSORTEST] UDP bind FAILED");
   else Serial.printf("[SENSORTEST] UDP master port %u; logging left and right START/PASS\n", FBTEST_MASTER_PORT);
-  const int interruptEdge = SENSOR_ACTIVE_HIGH ? RISING : FALLING;
+  const int interruptEdge = CHANGE;
   attachInterrupt(digitalPinToInterrupt(START_LEFT_PIN), isrLS, interruptEdge);
   attachInterrupt(digitalPinToInterrupt(EARLY_LEFT_PIN), isrLP, interruptEdge);
   attachInterrupt(digitalPinToInterrupt(START_RIGHT_PIN), isrRS, interruptEdge);
@@ -364,6 +365,10 @@ void sensor_test_tick() {
 }
 
 void sensor_test_register_routes(WebServer& server) {
+  server.on("/v1/timing.csv", HTTP_GET, [&server]() {
+    server.sendHeader("Cache-Control", "no-store");
+    timing_csv(server);
+  });
   server.on("/sensor-test",HTTP_GET,[&server](){
     server.sendHeader("Cache-Control","no-store");
     server.send_P(200,"text/html",PAGE);

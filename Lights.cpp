@@ -189,7 +189,9 @@ static void do_show_ended() {
   show_none();  // winner/faults only
   const unsigned long now = millis();
   for (uint8_t lane=0; lane<2; ++lane) {
-    if (race.state == RS_ENDED && lights.winner == (int8_t)lane) {
+    if (race.state == RS_ENDED && timing_drops()) {
+      fillFaultIndicator(lane, COL_RED);
+    } else if (race.state == RS_ENDED && lights.winner == (int8_t)lane) {
       fillFaultIndicator(lane, COL_GREEN);      // winner sticks green
     } else if (now < lights.faultUntil[lane]) {
       fillFaultIndicator(lane, COL_RED);        // transient fault flash
@@ -289,7 +291,7 @@ void lights_tick() {
       case LightsCmd::START_SEQUENCE: do_start_sequence(); break;
       case LightsCmd::STOP:           do_stop();           break;
       case LightsCmd::SHOW_IDLE:      do_show_idle();      break;
-      case LightsCmd::SHOW_ENDED:     do_show_ended();     break;
+      case LightsCmd::SHOW_ENDED:     do_stop();     break;
       case LightsCmd::FAULT:          if (m.arg==0||m.arg==1) do_fault_flash((uint8_t)m.arg); break;
       case LightsCmd::SET_WINNER:     lights.winner = (m.arg >= -1 && m.arg <= 1) ? m.arg : -1;
                                       if (!lights.running && race.state == RS_ENDED) do_show_ended();
@@ -367,13 +369,6 @@ void lights_tick() {
       case 4:
         show_none();
         show_blue(); show_yellow1(); show_yellow2(); show_green();
-        if (!lights.greenStamped) {
-          lights.greenStamped = true;
-          lights.greenAt = now;
-          race.greenAt   = now;
-          race.state     = RS_GREEN;
-          ws_broadcast_live();
-        }
         break;
       case 5: show_none(); break; // blackout while race runs
     }
@@ -401,5 +396,13 @@ void lights_tick() {
     }
   }
 
-  if (needShow) FastLED.show();
+  if (needShow) {
+    FastLED.show();
+    // Driver return is a measurable reference, not an optical measurement.
+    if (lights.phase == 4 && !lights.greenStamped) {
+      lights.greenStamped = true;
+      timing_green();
+      lights.greenAt = race.greenAt;
+    }
+  }
 }
